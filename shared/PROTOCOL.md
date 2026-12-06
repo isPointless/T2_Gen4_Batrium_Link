@@ -1,0 +1,274 @@
+# Gen4 link data protocol, version 1 (with the battery and view additions)
+
+How a client (website, app, display) talks to a Gen4 link device. It covers:
+- reading the signal catalog and the nodes on the bus;
+- choosing nodes, signals and poll periods;
+- changing settings;
+- receiving live values, faults and state changes.
+
+The protocol doesn't depend on BLE; BLE is the transport used today.
+
+**Implementations:**
+
+| Where | File |
+|---|---|
+| C (device and C clients) | [`components/gen4proto`](components/gen4proto) |
+| JavaScript (web, app) | [`clients/js/gen4link.js`](clients/js/gen4link.js) |
+| ESP32 client (NimBLE central) | [`clients/esp32/gen4link_client`](clients/esp32/gen4link_client), example in [`clients/esp32/example`](clients/esp32/example) |
+
+Both codecs are tested against the same golden vectors ([`clients/js/test/vectors.txt`](clients/js/test/vectors.txt)).
+
+## BLE transport
+
+| | UUID | Properties |
+|---|---|---|
+| Service | `7a3c0001-5d0e-4b8f-9b6a-2f6c1e4d8a10` | advertised |
+| Request | `7a3c0002-5d0e-4b8f-9b6a-2f6c1e4d8a10` | write, write without response |
+| Event | `7a3c0003-5d0e-4b8f-9b6a-2f6c1e4d8a10` | notify |
+
+- **Advertising:** the device advertises the service UUID, with its name (`Gen4Link-XXXX`,
+  from its Bluetooth address) in the scan response.
+- **Clients:** up to 3 at once, e.g. a display and a phone.
+- **Subscribing:** enable notifications on *Event* to receive anything, including the
+  answers to requests.
+- **Passkey:** if the device has one (console `ble pin`), writing requests needs pairing:
+  LE Secure Connections, MITM, bonded. The client enters the 6-digit passkey. Events are
+  only sent to paired connections. Without a passkey the device is open.
+- **MTU:** the device prefers 247. Fragments make any MTU work, including the default 23.
+
+## Fragments
+
+Every BLE write or notification carries one fragment:
+
+```
+byte 0     bit 7  FINAL   last fragment of a message
+           bit 6  FIRST   first fragment of a message
+           bits 0-5       sequence number, +1 per fragment, per direction and connection (wraps 63 -> 0)
+byte 1..   part of the message
+```
+
+- **Size:** at most ATT MTU − 3 bytes, header included. A short message is one fragment
+  with FIRST and FINAL both set.
+- **Receiver:** FIRST starts a new message; FINAL completes it.
+- **Gaps:** a sequence gap, or a fragment without FIRST while no message is open, drops
+  that message only.
+- **Message size:** at most 1024 bytes.
+
+## Messages
+
+All integers are little-endian. `f32` is IEEE-754 single precision. `str` is a u8 length
+followed by that many UTF-8 bytes (no terminator).
+
+A message is a type byte followed by its fields. **Decoders ignore bytes after the
+fields they know**, so later versions can append fields.
+
+### Requests (client → device)
+
+Every request is `type, u8 request id, fields`. The device handles requests one at a
+time and answers each one:
+1. first the data messages it asked for, sent only to that client;
+2. then `RESULT` with the same request id.
+
+Send one request at a time, and wait for its `RESULT` (5 s is a safe timeout).
+
+| Type | Request | Fields | Answer before RESULT |
+|---|---|---|---|
+| `0x81` | INFO | – | INFO |
+| `0x82` | CATALOG | – | SIGNAL × n |
+| `0x83` | NODES | – | NODE × n (every node heard, and every configured node) |
+| `0x84` | SELECTION | u8 node (0 = all configured) | SELECTION × n |
+| `0x85` | SETTINGS | – | SETTINGS |
+| `0x86` | NODE_ADD | u8 node (1..127) | – |
+| `0x87` | NODE_DEL | u8 node | – |
+| `0x88` | SIG_SET | u8 node, u8 signal, u32 period ms (5..3600000) | – (adds, or changes the period) |
+| `0x89` | SIG_DEL | u8 node, u8 signal | – |
+| `0x8A` | SIG_CLEAR | u8 node | – |
+| `0x8B` | SET | u8 setting, u32 value | – |
+| `0x8C` | MON_RESET | u8 node (0 = all) | – (poll afresh: retry n/a and suspended signals, clear counters) |
+| `0x8D` | FAULTS | u8 node | FAULTS |
+| `0x8E` | RESYNC | u8 node, u32 ms (0 or ≥ 1000) | – (re-read the fault list periodically) |
+| `0x8F` | SUBSCRIBE | u8 mask | – (which events this client gets) |
+| `0x90` | BMS | – | BMS |
+| `0x91` | VIEW | u8 node, u8 n, n × { u8 signal, u32 period ms (5..3600000) } | – (see [Views](#views)) |
+| `0x92` | VIEW_END | u8 node (0 = all) | – (back to the stored selection) |
+| `0x93` | OTA_BEGIN | u32 image size | – (start a firmware update; see "Firmware update") |
+| `0x94` | OTA_DATA | u32 offset, u16 n, n bytes (n ≤ 960) | – (the next part of the image, in order) |
+| `0x95` | OTA_END | – | – (status 9: checked, restarting; status 10 + text: refused) |
+| `0x96` | OTA_ABORT | – | – |
+
+- **Saving:** every change (NODE_ADD … RESYNC, except MON_RESET) is saved to flash before
+  `RESULT`.
+- **Other clients:** after a change, all clients get `EVENT config`, so they can reload.
+- **Signals** are identified by their index in the CATALOG of the device you're connected
+  to. Use the `key` to match signals across devices or firmware versions.
+
+### Device messages
+
+| Type | Message | Fields |
+|---|---|---|
+| `0x01` | INFO | u8 protocol version, u8 signals, u8 max nodes, u8 max signals per node, u8 flags (bit 0: boot delay active, listening only), u32 uptime ms, str firmware, str board |
+| `0x02` | SIGNAL | u8 signal, u16 OD index, u8 sub-index, u8 flags (bit 0: signed), u8 group, f32 scale, str key, str name, str unit, str group name |
+| `0x03` | NODE | u8 id, u8 flags, u8 identification, u8 NMT state (0xFF: none), u8 heard by, u32 vendor, u32 product code, u32 revision, u32 ms since last heard (0xFFFFFFFF: never), str software version |
+| `0x04` | SELECTION | u8 node, u32 fault resync ms, u8 n, n × { u8 signal, u8 state, u32 period ms }, u8 flags (bit 0: a view is active; added later: absent = 0) |
+| `0x05` | SETTINGS | u8 n, n × { u8 setting, u32 value } |
+| `0x06` | SAMPLES | u8 node, u32 device time ms, u8 n, n × { u8 signal, u8 status, f32 value } |
+| `0x07` | FAULTS | u8 node, u8 n, n × u16 fault id |
+| `0x08` | EMCY | u8 node, u8 kind (0 set, 1 cleared, 2 all cleared), u16 fault id, u16 CANopen error code, u8 error register, 3 × u8 data |
+| `0x09` | EVENT | u8 kind, u8 node |
+| `0x0A` | RESULT | u8 request id, u8 status, str text (may be empty) |
+| `0x0B` | BMS | u8 flags (bit 0: present, bit 1: base address detected), u8 have (bits: 0 version, 1 cells, 2 temps, 3 bypass, 4 shunt, 5 state, 6 targets, 7 control flags), u32 base address, u32 ms since the last frame (0xFFFFFFFF: never), f32 voltage V, f32 current A (+ = charge), f32 power W (V × A), f32 SoC %, f32 SoH %, f32 remaining Ah, f32 capacity Ah, u16 cell min / max / avg mV, u8 min cell #, u8 max cell #, i8 temp min / max / avg °C, u8 min temp #, u8 max temp #, u8 cells in bypass, 6 × u8 control flags (critical, charge, discharge, heat, cool, balance; see the WatchMon document), u16 hardware version, u16 firmware version, u32 serial; then, added later as one 17-byte block (absent = all 0): u8 protocol (0 unknown, 1 WatchMon CAN v1.4, 2 Native 2.0), u8 have2 (values that exist in that protocol: 0 avg cell, 1 avg temp, 2 SoH, 3 shunt temp, 4 time to full / empty, 5 warning flags, 6 supervisor, 7 capacity), i8 shunt temp °C, i8 ambient temp °C, u16 minutes to full, u16 minutes to empty, 2 × u8 critical monitor flags, 3 × u8 warning (relay flags, monitor flags 1, 2), f32 WatchMon supply V (see the v1.4 document for the flag bits); then, added in version 1.2 as a second 23-byte block (absent = all 0): u8 charger flags (bit 0: the charger's status 0x18FF50E5 heard recently, bit 1: the BMS's command 0x1806E5F4 heard recently), u32 ms since the charger's last status (0xFFFFFFFF: never), f32 charger output V, f32 output A (+ = into the battery), u8 charger status (bit 0 hardware failure, 1 over temperature, 2 input voltage wrong, 3 battery not connected, 4 no command from the BMS), f32 max V allowed by the BMS, f32 max A, u8 BMS command (0 charge, 1 stop) |
+
+**NODE fields:**
+- **flags:** `0x01` heard, `0x02` alive (heard within `alive` ms), `0x04` configured,
+  `0x08` online (configured, alive and a Gen4, so polled).
+- **identification:** 0 unknown, 1 identifying, 2 Gen4, 3 other, 4 no answer.
+- **heard by:** `0x01` heartbeat, `0x02` EMCY, `0x04` SDO.
+
+**Sample status** (also the SELECTION state):
+
+| Value | Meaning | SAMPLES value |
+|---|---|---|
+| 0 | ok | the scaled value |
+| 1 | n/a: the controller doesn't have this object | 0 |
+| 2 | timeout | 0 |
+| 3 | abort | 0 |
+| 4 | error | 0 |
+
+- **Suspended flag:** bit 7 is set while the signal is suspended (it failed `fails` times
+  in a row, and is now read every `retry` ms).
+- **Failed reads:** keep showing the last good value, marked stale.
+
+**Events** (`EVENT` kind):
+
+| Kind | Name | Meaning |
+|---|---|---|
+| 1 | online | the node is polled |
+| 2 | offline | the node is no longer heard |
+| 3 | ready | the boot delay is over: identification and polling start |
+| 4 | sleep | the device goes to deep sleep: the connection will drop |
+| 5 | config | the configuration changed (any client or the console): reload SELECTION / SETTINGS |
+
+**Status** (`RESULT`):
+
+| Value | Meaning |
+|---|---|
+| 0 | ok |
+| 1 | bad request |
+| 2 | unknown node (not configured) |
+| 3 | unknown signal |
+| 4 | no room (8 nodes, 32 signals per node) |
+| 5 | value out of range |
+| 6 | busy |
+| 7 | storing failed |
+| 8 | unknown setting |
+| 9 | ok, the device restarts now (bit rate changed, firmware updated) |
+| 10 | firmware update failed (the RESULT text says why) |
+
+### Events (device → every subscribed client)
+
+| Message | When | SUBSCRIBE bit |
+|---|---|---|
+| SAMPLES | a node's due signals were read: one message per node per poll batch, so at most one per fastest period | `0x01` |
+| FAULTS | a node's active-fault set changed | `0x02` |
+| EMCY | a fault was set / cleared on the bus (any node) | `0x02` |
+| NODE | a node was heard for the first time, identified, or went online / offline | `0x04` |
+| EVENT | see above | `0x04` |
+| BMS | battery state: at most 4 per second when it changes, and every 2 s | `0x08` |
+
+All classes are on after connecting. A display that only shows values can send
+`SUBSCRIBE 0x01`.
+
+## Views
+
+A view is a temporary polling set for one node, e.g. while a display shows that node's
+details. `VIEW` replaces what the node polls by exactly the listed signals at the listed
+periods. An empty list pauses the node.
+
+- **Not configuration:** views are never saved, and don't change the stored selection
+  (`SELECTION` still lists it, with flags bit 0 set).
+- **End:** `VIEW_END` brings back the stored selection, and so does disconnecting: the
+  device ends the views a client set when that client goes.
+- **Two clients:** if two clients set a view on the same node, the last one wins.
+
+Typical use: on every screen change, send one `VIEW` per node, fast for the node on
+display, slow for the others.
+
+## Settings
+
+The same settings as the console, with the same ranges. Each is saved at once.
+
+| Id | Name | Default | Range | Meaning |
+|---|---|---|---|---|
+| 1 | can | 250 | 20, 50, 100, 125, 250, 500, 800, 1000 | CAN bit rate in kbit/s; the device restarts (status 9) |
+| 2 | timeout | 50 | 10–60000 | SDO timeout, ms |
+| 3 | alive | 1500 | 200–60000 | a node is offline after this many ms without a frame |
+| 4 | probe | 2000 | 0, 100–600000 | probe an absent configured node every ms; 0 = never |
+| 5 | ident | 6 | 1–255 | identification attempts of a node that doesn't answer |
+| 6 | fails | 3 | 1–100 | failures in a row before a signal is suspended |
+| 7 | retry | 30000 | 1000–3600000 | a suspended signal is read every ms |
+| 8 | faultlist | 1 | 0–1 | read the fault list (0x5300) when a node comes online; 0 = nothing is ever written to a controller |
+| 9 | sleep | 1 | 0–1 | deep sleep when the bus is silent |
+| 10 | sleepidle | 60 | 5–86400 | seconds of a silent bus before deep sleep |
+| 11 | bootdelay | 10 | 0–600 | seconds after a start or wake-up during which the device only listens |
+| 12 | bmskbit | 500 | 125, 250, 500, 1000 | battery CAN bus (CAN A) bit rate; the device restarts (status 9) |
+| 13 | bmsbase | 0 | 0, 1–0x1FFFFFF8 | Batrium base address; 0 = detect it; the device restarts (status 9) |
+| 14 | quiet | 1 | 0–1 | send nothing on the thruster bus while no client (BLE, USB console) listens |
+| 15 | bmswake | 120 | 0, 10–3600 | s awake after the battery bus woke the device; 0 = it doesn't wake it |
+| 16 | chgcheck | 5 | 0, 1–1440 | charger check: asleep (and the battery bus can't wake it), wake every … min and listen for the charger; 0 = never |
+| 17 | pdo | 1 | 0–1 | read the controllers' TPDO set-ups when they come online; values from PDOs that arrive are not polled |
+| 18 | chglisten | 5 | 2–120 | charger check: listen this many s, then sleep again unless the charger or the thrusters were heard |
+| 19 | sleepconn | 0 | 0–1 | 1 = deep sleep also while a client is connected |
+| 20 | blepin | 654321 | 0–1000000 | BLE pairing passkey (6 digits); 1000000 = off (no pairing); the device restarts (status 9) |
+
+A client can only read and change the passkey once it is connected, i.e. paired when a
+passkey is set. Setting 16 was `bmsperiod` (wake-up only while the battery bus was busy)
+before 1.3.0.
+
+**Saving:** a client should send a changed setting only when the user saves it, and confirm
+it by the value in the SETTINGS message that follows (the JS client's `set()` refreshes the
+settings). For a setting that restarts the device, confirm it after reconnecting.
+
+## A typical client
+
+1. **Connect:** connect and enable notifications on *Event*.
+2. **Load:**
+   - `INFO`; while flags bit 0 is set, show "waiting for the controllers";
+   - `CATALOG`: keep key, name, unit and scale per signal;
+   - `SETTINGS`, `NODES`, `SELECTION 0`.
+3. **Configure:**
+   - list the nodes. A Gen4 that is alive but not configured can be added (`NODE_ADD`);
+     you can also add a node ID that isn't on the bus yet;
+   - per node, choose signals and periods (`SIG_SET`);
+   - show the overview from `SELECTION`.
+4. **Display:** show `SAMPLES` as they arrive. On `EVENT config`, reload `SELECTION`.
+5. **Reconnect:** on disconnect (or after `EVENT sleep`), reconnect and go back to step 2.
+   The device keeps polling its stored selection whether or not a client is connected.
+
+## Versioning
+
+- **New fields** are only appended to existing messages.
+- **New message types and settings** may be added; ignore types you don't know.
+- **INFO's protocol version** changes only for incompatible changes.
+
+## Firmware update
+
+A client sends a new firmware image (the `firmware.bin` of a build) in order:
+
+1. **`OTA_BEGIN`** with its size. The device prepares its other app slot.
+2. **`OTA_DATA`** with the image in parts of at most 960 bytes, each at its offset.
+   - Every part is answered; send the next one after the answer.
+   - A part sent again (its answer was lost) is accepted without being written twice.
+3. **`OTA_END`.** The device checks the image (format, checksum, SHA-256, that it is
+   firmware of this project) and makes it the boot image. It then answers status 9 and
+   restarts.
+   - A refused image gets status 10, with the reason as text.
+   - The device keeps its current firmware.
+
+`OTA_ABORT`, or the client disconnecting, ends an update. Only one client at a time can
+update.
+
+**Falling back:** a new firmware that doesn't confirm itself (it does so after running
+30 s) is replaced by the previous one at the next start.
+
+**Speed:** with acknowledged writes and a 247-byte MTU, about 5 kB/s, so a ~680 kB image
+takes about 2½ minutes. `gen4link.js`: `updateFirmware(bytes, onProgress)`.

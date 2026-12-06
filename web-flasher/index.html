@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T2 link: install the firmware</title>
+<meta name="description" content="Install the T2 link firmware (Gen4 thrusters and Batrium battery on a LilyGO T-2Can FD) from your browser.">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
+<style>
+  :root {
+    --bg: #0B1218; --card: #131D26; --text: #E6EEF4; --muted: #8FA2B2; --line: #2A3A48;
+    --accent: #3FB6FF; --accent-text: #062033; --warn-bg: #2a2410; --warn-line: #6b5a1c; --code-bg: #1B2833;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 16px 64px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0 0 28px; }
+  .bar { height: 3px; border-radius: 2px; margin: 0 0 28px;
+         background: linear-gradient(90deg, transparent, var(--accent), transparent); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 24px; margin-bottom: 20px; }
+  ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+  ol.steps li { counter-increment: step; position: relative; padding: 0 0 18px 44px; }
+  ol.steps li:last-child { padding-bottom: 0; }
+  ol.steps li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 28px; height: 28px;
+    border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px;
+    background: var(--accent); color: var(--accent-text); }
+  ol.steps b { display: block; }
+  .install { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+  .install button, a.button { font: inherit; font-weight: 700; font-size: 18px; padding: 14px 28px; border: 0;
+    border-radius: 999px; cursor: pointer; background: var(--accent); color: var(--accent-text); text-decoration: none;
+    display: inline-block; }
+  a.button.second { background: var(--code-bg); color: var(--text); }
+  .install button:hover, a.button:hover { filter: brightness(1.08); }
+  .version { color: var(--muted); font-size: 14px; }
+  .note { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 10px; padding: 12px 14px;
+    margin-top: 16px; font-size: 15px; }
+  details { border-top: 1px solid var(--line); padding: 12px 0; }
+  details:first-of-type { border-top: 0; padding-top: 0; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { margin: 8px 0 0; color: var(--muted); }
+  code { background: var(--code-bg); padding: 1px 6px; border-radius: 5px; font-size: 0.92em; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  .next { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+  footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 28px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>T2 link</h1>
+  <p class="lede">Gen4 thrusters and a Batrium battery, read by a LilyGO T-2Can FD and shown on a tablet.
+    This page installs the T2 link's firmware from your browser: nothing to download or install.</p>
+  <div class="bar"></div>
+
+  <section class="card">
+    <ol class="steps">
+      <li><b>Use Chrome or Edge on a computer</b>Windows, macOS or Linux. (Safari, Firefox and phones can't talk to USB devices.)</li>
+      <li><b>Connect the T2 link to your computer</b>Use a USB-C data cable in the board's USB-C port. The CAN
+        connectors may stay connected; the board is powered from USB while flashing.</li>
+      <li><b>Click Install and pick the board</b>Your browser shows a list of devices. Choose the one called
+        <code>USB JTAG/serial debug unit</code> (Windows may show <code>USB Serial Device (COMx)</code>) and click <i>Connect</i>.</li>
+      <li><b>First install: leave <i>Erase device</i> ticked, then wait about a minute</b>Don't unplug while it's
+        installing. The board restarts by itself when it's done and shows up over Bluetooth as <code>Gen4Link-xxxx</code>.</li>
+    </ol>
+  </section>
+
+  <section class="card">
+    <div class="install">
+      <esp-web-install-button id="installer" manifest="manifest.json">
+        <button slot="activate">Install firmware</button>
+        <span slot="unsupported"><b>This browser can't flash boards.</b> Please open this page in Chrome or Edge on a computer.</span>
+        <span slot="not-allowed"><b>Flashing needs a secure connection.</b> Open this page over https:// (or on localhost).</span>
+      </esp-web-install-button>
+      <span class="version" id="version"></span>
+    </div>
+    <div class="note">
+      <b>Erase on the first install, keep on a re-install.</b> <i>Erase device</i> is ticked for you: on a new
+      board it clears whatever was on it before. It also clears the T2 link's stored settings (its controllers,
+      bit rates, sleep settings), so untick it when you re-install this firmware on a T2 link you have already set up.
+      Later updates don't need a computer: the Android app installs them over Bluetooth (Settings &gt; Updates).
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Next</h2>
+    <p>Install the boat display on the Android tablet (the <code>.apk</code> of the latest release), or look at the
+      boat in this browser (view only; Chrome or Edge, or Bluefy on an iPhone or iPad).</p>
+    <div class="next">
+      <a class="button" href="https://github.com/isPointless/T2_Gen4_Batrium_Link/releases/latest">Android app (releases)</a>
+      <a class="button second" href="app/">Boat display in the browser</a>
+      <a class="button second" href="app/#demo">Demo</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Board not in the list?</h2>
+    <details>
+      <summary>Try another cable or port</summary>
+      <p>Many USB-C cables only charge. Use a cable you know transfers data, and plug straight into the computer rather than through a hub.</p>
+    </details>
+    <details>
+      <summary>Start the board in download mode</summary>
+      <p>Rarely needed. Unplug the board, hold its <b>BOOT</b> button, plug the cable in, then release <b>BOOT</b>.
+        Click Install again. After flashing, press <b>RST</b> or replug the board.</p>
+    </details>
+    <details>
+      <summary>Connected, but installing fails</summary>
+      <p>Close other programs that may be using the board's port (a serial monitor, PlatformIO, another browser tab), then try again. If it keeps failing, use download mode (above).</p>
+    </details>
+  </section>
+
+  <footer>
+    <a href="https://github.com/isPointless/T2_Gen4_Batrium_Link">Source code and instructions</a><br>
+    This page uses <a href="https://esphome.github.io/esp-web-tools/">ESP Web Tools</a>; the firmware is only sent from this page to your board.
+  </footer>
+</main>
+<script>
+  // "Erase device" ticked by default. ESP Web Tools (pinned 10.4.0) draws that checkbox
+  // unticked with no manifest option for it, so tick each new one as soon as its dialog shows
+  // it. The user can still untick it; if a later ESP Web Tools changes its dialog, this finds
+  // no checkbox and the page text still tells the user what to do.
+  setInterval(() => {
+    const dialog = document.querySelector("ewt-install-dialog");
+    const box = dialog && dialog.shadowRoot && dialog.shadowRoot.querySelector("ew-checkbox");
+    if (box && !box.dataset.defaultTicked) {
+      box.dataset.defaultTicked = "1";
+      box.checked = true;
+    }
+  }, 150);
+  fetch("manifest.json", { cache: "no-store" })
+    .then((r) => r.json())
+    .then((m) => { document.getElementById("version").textContent = (m.release || "") + " · firmware " + m.version; })
+    .catch(() => {});
+</script>
+</body>
+</html>

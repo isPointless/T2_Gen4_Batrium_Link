@@ -1,0 +1,180 @@
+/*
+ * bms.c -- the battery bus (CAN A): Batrium WatchMon and TC charger. See bms.h.
+ */
+#include "bms.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+#include "app.h"
+#include "spican.h"
+#include "remote.h"
+
+static const char *TAG = "bms";
+
+static batrium_t         s_bat;
+static tc_charger_t      s_chg;
+static volatile uint32_t s_t_any, s_frames;     /* any frame on the bus */
+static SemaphoreHandle_t s_lock;
+static bool              s_ok;
+
+static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+bool bms_snapshot(batrium_t *out)
+{
+    if (!s_lock) { memset(out, 0, sizeof(*out)); return false; }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *out = s_bat;
+    xSemaphoreGive(s_lock);
+    return batrium_alive(out, now_ms(), BMS_STALE_MS);
+}
+
+bool bms_charger(tc_charger_t *out)
+{
+    if (!s_lock) { memset(out, 0, sizeof(*out)); return false; }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *out = s_chg;
+    xSemaphoreGive(s_lock);
+    return tc_status_alive(out, now_ms(), CHG_STALE_MS);
+}
+
+bool bms_bus_active(uint32_t max_age_ms) { return s_frames && now_ms() - s_t_any < max_age_ms; }
+uint32_t bms_bus_frames(void) { return s_frames; }
+
+void bms_fill_msg(gp_msg_t *m)
+{
+    batrium_t b;
+    bool present = bms_snapshot(&b);
+    memset(m, 0, sizeof(*m));
+    m->type = GP_BMS;
+    m->u.bms.flags = (present ? GP_BMS_PRESENT : 0) | (b.base_auto ? GP_BMS_BASE_AUTO : 0);
+    m->u.bms.have = b.have;
+    m->u.bms.base = b.base;
+    m->u.bms.age_ms = b.frames ? now_ms() - b.t_last_ms : 0xFFFFFFFFu;
+    m->u.bms.voltage = b.voltage;
+    m->u.bms.current = b.current;
+    m->u.bms.power = b.voltage * b.current;          /* the reported power field is unclear, see batrium.h */
+    m->u.bms.soc = b.soc;
+    m->u.bms.soh = b.soh;
+    m->u.bms.remaining_ah = b.remaining_ah;
+    m->u.bms.nominal_ah = b.nominal_ah;
+    m->u.bms.cell_min_mv = b.cell_min_mv;
+    m->u.bms.cell_max_mv = b.cell_max_mv;
+    m->u.bms.cell_avg_mv = b.cell_avg_mv;
+    m->u.bms.cell_min_no = b.cell_min_no;
+    m->u.bms.cell_max_no = b.cell_max_no;
+    m->u.bms.temp_min = (int8_t)b.temp_min;
+    m->u.bms.temp_max = (int8_t)b.temp_max;
+    m->u.bms.temp_avg = (int8_t)b.temp_avg;
+    m->u.bms.temp_min_no = b.temp_min_no;
+    m->u.bms.temp_max_no = b.temp_max_no;
+    m->u.bms.bypass = b.bypass;
+    memcpy(m->u.bms.ctrl, b.flags, 6);
+    m->u.bms.hw_version = b.hw_version;
+    m->u.bms.fw_version = b.fw_version;
+    m->u.bms.serial = b.serial;
+    m->u.bms.proto = b.proto;
+    m->u.bms.have2 = b.have2;
+    m->u.bms.shunt_temp = (int8_t)b.shunt_temp;
+    m->u.bms.ambient_temp = (int8_t)b.ambient_temp;
+    m->u.bms.min_to_full = b.min_to_full;
+    m->u.bms.min_to_empty = b.min_to_empty;
+    memcpy(m->u.bms.crit_mon, b.crit_mon, 2);
+    memcpy(m->u.bms.warn, b.warn, 3);
+    m->u.bms.supply_v = b.supply_v;
+
+    tc_charger_t c;
+    uint32_t t = now_ms();
+    bool st = bms_charger(&c);
+    m->u.bms.chg_flags = (st ? GP_CHG_STATUS : 0) | (tc_command_alive(&c, t, CHG_STALE_MS) ? GP_CHG_COMMAND : 0);
+    m->u.bms.chg_age_ms = c.status_frames ? t - c.t_status_ms : 0xFFFFFFFFu;
+    m->u.bms.chg_v = c.out_v;
+    m->u.bms.chg_a = c.out_a;
+    m->u.bms.chg_status = c.status;
+    m->u.bms.chg_max_v = c.max_v;
+    m->u.bms.chg_max_a = c.max_a;
+    m->u.bms.chg_control = c.control;
+}
+
+static void bms_task(void *arg)
+{
+    (void)arg;
+    uint32_t t_push = 0, t_line = 0, t_last_push = 0;
+    bool dirty = false, was_present = false;
+    for (;;) {
+        can_frame_t f;
+        if (s_ok && spican_receive(&f, 50) == CAN_IF_OK) {
+            s_t_any = now_ms();
+            s_frames++;
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            bool chg = tc_on_frame(&s_chg, &f, s_t_any);
+            bool bat = !chg && batrium_on_frame(&s_bat, &f, s_t_any);
+            uint32_t base = s_bat.base;
+            uint8_t proto = s_bat.proto;
+            bool found = bat && s_bat.frames == 1;
+            xSemaphoreGive(s_lock);
+            if (found && proto == BAT_PROTO_NATIVE2)
+                ESP_LOGI(TAG, "Batrium found: %s, base address 0x%08" PRIX32, batrium_proto_name(proto), base);
+            else if (found)
+                ESP_LOGI(TAG, "Batrium found: %s", batrium_proto_name(proto));
+            dirty = dirty || bat || chg;
+        } else if (!s_ok) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+
+        uint32_t t = now_ms();
+        batrium_t b;
+        bool bat_present = bms_snapshot(&b);
+        tc_charger_t c;
+        bool chg_present = bms_charger(&c);
+        bool present = bat_present || chg_present;     /* something to report */
+        /* to clients: at most 4 per second when something changed, and every 2 s anyway */
+        if ((dirty && t - t_push >= 250) || t - t_last_push >= 2000 || present != was_present) {
+            static gp_msg_t m;
+            bms_fill_msg(&m);
+            remote_push(GP_SUB_BMS, &m);
+            t_push = t_last_push = t;
+            dirty = false;
+            was_present = present;
+        }
+        /* console: once per second */
+        if (present && t - t_line >= 1000) {
+            t_line = t;
+            char line[128];
+            if (bat_present) {
+            snprintf(line, sizeof(line), "B,%" PRIu32 ",%.1fV,%.1fA,%.1f%%,%d..%ddegC,%u..%umV",
+                     t, (double)b.voltage, (double)b.current, (double)b.soc, b.temp_min, b.temp_max,
+                     b.cell_min_mv, b.cell_max_mv);
+            app_out_line(line);
+            }
+            if (chg_present) {
+                snprintf(line, sizeof(line), "T,%" PRIu32 ",%.1fV,%.1fA,status 0x%02X,max %.1fV %.1fA,%s", t,
+                         (double)c.out_v, (double)c.out_a, c.status, (double)c.max_v, (double)c.max_a,
+                         tc_command_alive(&c, t, CHG_STALE_MS) ? (c.control ? "BMS: stop" : "BMS: charge") : "no BMS command");
+                app_out_line(line);
+            }
+        }
+    }
+}
+
+void bms_start(uint32_t kbit, uint32_t base)
+{
+    s_lock = xSemaphoreCreateMutex();
+    batrium_init(&s_bat, base);
+    tc_init(&s_chg);
+    esp_err_t e = spican_start(kbit);
+    s_ok = e == ESP_OK;
+    if (!s_ok) ESP_LOGE(TAG, "CAN A controller start failed: %s (no battery data)", esp_err_to_name(e));
+    xTaskCreatePinnedToCore(bms_task, "bms", 4096, NULL, 5, NULL, 1);
+}
+
+bool bms_sleep(bool wake)
+{
+    return spican_sleep(wake);
+}

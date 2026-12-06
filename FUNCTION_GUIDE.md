@@ -1,0 +1,670 @@
+# Function guide
+
+How the two parts of the system work, and how to use them:
+
+1. **T2 link**: a LilyGO T-2Can FD (ESP32-S3) on the boat. It reads the thrusters, the
+   battery and the charger, and sends everything over Bluetooth LE.
+2. **Gen4 Boat app**: an Android app on the Samsung Galaxy Tab Active3. It shows the boat,
+   with cards you set up yourself, and the T2 link's settings. It also updates itself and
+   the T2 link. A website version (view only) runs in Chrome, Edge or Bluefy.
+
+Installing it step by step: [README.md](README.md).
+
+```
+ Gen4 main thruster (node 2) ─┐
+                              ├─ CAN B, 250 kbit/s ──┐
+ Gen4 bow thruster  (node 3) ─┘                      │
+                                                     T2 link ── Bluetooth LE ── tablet (app)
+ Batrium WatchMon ────────────┐                      │
+                              ├─ CAN A ──────────────┘
+ TC (Elcon) charger ──────────┘
+```
+
+---
+
+## Part 1: the T2 link
+
+### What it does
+
+- **Thrusters (CAN B):**
+  - finds the Gen4 controllers by their heartbeat and identifies them;
+  - reads their values (speed, torque, currents, voltages, temperatures, cutbacks,
+    status). Values the controllers already send in **PDOs** are taken from those
+    PDOs; the rest is read with CANopen SDO, each value at its own rate;
+  - reads each controller's active faults when it comes online, then follows its
+    EMCY messages.
+- **Battery bus (CAN A):**
+  - **Batrium WatchMon:** finds out which protocol it uses (WatchMon CAN v1.4 or Native
+    2.0) and, for Native 2.0, its base address;
+  - **TC charger:** its status (output voltage and current, faults) and the BMS's
+    command to it (allowed voltage and current, charge / stop).
+  - It only listens on this bus and never sends.
+- **Bluetooth LE:** up to 3 apps at a time.
+- **Quiet:** while no app is connected (and no computer on USB), it sends nothing at all
+  on the thruster bus.
+- **Sleep:** deep sleep when the thrusters' bus has been quiet for a while. Thruster
+  traffic wakes it, and so can the battery bus or a timer.
+- **Updates:** its firmware can be updated from the app, over Bluetooth.
+
+### Safety: what it may send to a controller
+
+The T2 reads; it never drives or configures a controller. This is enforced in the
+firmware itself (`shared/components/gen4core/gen4_safety.c`), hard-coded, so no setting,
+console command or Bluetooth request can change it:
+
+- **Writes:** only to two objects, both selectors of a read-only list:
+  - 0x5300,2: which entry of the fault list to read next;
+  - 0x5610,1: which fault's name to read (console `fault <id> ctrl`).
+
+  Any other write is refused before it is queued (error "Refused: the T2 link doesn't
+  write this object"): no parameters, no controlword, no login (0x5000), no SDO-server
+  set-up. `faultlist off` stops even the fault-list index write; faults then come from
+  EMCY messages only.
+- **Frames:** a second, independent check on every frame the T2 sends on the thruster
+  bus: only SDO requests (identifiers 0x600–0x6FF, standard, not RTR). Of those only reads
+  (upload), aborts, and expedited writes to the two objects above. So it never sends NMT
+  (start / stop / reset), SYNC, TIME, EMCY, PDOs or heartbeats, whatever code produced the
+  frame.
+- **Battery bus:** the T2 has no function to send anything there.
+- **Bluetooth:** the protocol has no request that reads or writes a controller's objects
+  directly; an app only chooses which known values are polled, at most every 200 ms.
+- **Console:** the bench commands `write`, `login`, `logout` and `sdo setup` are gone. The
+  dev kit's PC tools are separate programs for the bench and not bound by this.
+
+### Connectors
+
+| T-2Can connector | Controller | Connect to | Default bit rate |
+|---|---|---|---|
+| **CAN B** | ESP32-S3's own CAN controller (TWAI, GPIO7 TX / GPIO6 RX) | thrusters | 250 kbit/s |
+| **CAN A** | MCP2518FD on SPI, 40 MHz (older T-2Can: MCP2515, found by itself) | Batrium + charger | 500 kbit/s |
+
+- **Gen4s on B, battery bus on A:** this is the right split.
+  - The thrusters need a controller that also sends (SDO reads); the battery bus is
+    listen-only.
+  - B's receive line can wake the ESP32 directly.
+  - A's controller can wake it too: in its sleep mode it pulls its interrupt line
+    (GPIO8) low on bus activity.
+- **Termination:** both connectors have a 120 Ω terminating resistor on the board. Without
+  proper termination at both ends of a bus you get errors (`can` shows `bus-err`, REC,
+  TEC).
+- **Power:** USB-C, or 12–24 V on the screw terminal.
+- **Batrium and charger on one bus:** they must use the same bit rate. The WatchMon's
+  default is 500 kbit/s, the TC charger's standard 250 kbit/s (125 / 500 to order). Set
+  CAN A to match with `bmskbit`.
+
+### Starting up
+
+1. **Listen only.** After power-on or a wake-up it only listens for 10 s (`bootdelay`),
+   so the controllers can start first.
+2. **Ready.** It prints `R,<ms>,READY` and identifies the controllers it hears:
+   `N,...,2,Gen4,...,0705.0015`.
+3. **SDO channel.** For each configured node it checks whether the controller has an SDO
+   server of its own (server 2, e.g. 0x682 / 0x6A2) and uses it if so:
+   `C,...,2,0x682,0x6A2,server 2`. Otherwise it uses the default server (0x602 / 0x582).
+4. **Online.** The node goes online (`S,...,2,ONLINE`).
+   - Its fault list is read (`F,...`).
+   - Its TPDO set-up is read (`P,...,2,1 TPDO,0x182:3`).
+   - Polling starts.
+
+The app adds nodes 2 and 3 the first time it connects. On the console: `node add 2 3`.
+
+### PDOs: values the controllers send anyway
+
+- **When a controller comes online**, the T2 reads the set-up of its TPDO1–8 once (about
+  40 SDO reads, needing no login; nothing is written):
+  - **enabled or not:** the COB-ID (0x1800+n,1; bit 31 set = disabled, skipped);
+  - **how often:** the transmission type (cyclic on SYNC, or event / timer driven), the
+    inhibit time and the event timer;
+  - **what it carries:** the mapping (0x1A00+n).
+
+  It stops at the first TPDO that doesn't exist. The mapping can't be learnt by listening:
+  the frames only show that bytes arrive, not what they mean.
+- **Only live PDOs count:** being enabled is not enough. A value is taken from a PDO only
+  while its frames arrive. After a few frames the T2 knows the real interval, and stops
+  polling the values the PDO carries. That holds even when it comes less often than the
+  screen asked for.
+- **When the PDO stops** (controller not operational, mapping changed): SDO polling of
+  those values comes back by itself, within about two PDO intervals.
+- **Controller goes offline:** everything is forgotten and read again when it is back.
+- **Console:**
+  - `pdo` shows per controller the enabled TPDOs (type, inhibit, timer, the interval
+    actually seen, mapping) and the frames per default COB-ID;
+  - `mon <node> list` shows per value how many came from PDOs;
+  - `pdo on|off`.
+- **Verified** with the simulator on the CANable (TPDO1 every 50 ms): set-up read on
+  online, speed, voltage and current taken from about 700 PDOs with 2 SDO reads each, the
+  rest polled.
+- **Note:** on the bench controller all five TPDOs are disabled. What the boat's
+  controllers send depends on how they are configured.
+
+### Polling and views
+
+- **Stored selection:** the signals and periods set with `mon` are stored. They are
+  polled whenever no app asks for something else.
+- **Views:** the app tells the T2 what each screen needs (`VIEW`). For example, on a
+  thruster's details screen that thruster gets 23 values at 200–1000 ms, and the other
+  only speed and current once a second.
+- **200 ms minimum:** the T2 polls nothing faster than every 200 ms for an app (it slows
+  faster requests down to that). Only the USB console can ask for faster, for bench work.
+- **Fault list:** read when a controller comes online and each time its details screen
+  opens. In between, the controller's EMCY messages (sent for every fault set or cleared)
+  keep it current. `faults <node> resync <ms>` re-reads it on a timer.
+  - A view is never stored. It ends when the app disconnects.
+- **Unknown values:** a value the controller doesn't have is marked **n/a** and dropped.
+- **Failing values:** a value that fails 3 times in a row is **suspended** and retried
+  every 30 s (`fails`, `retry`).
+
+### Quiet when nobody listens
+
+- **When:** with `quiet` on (the default), no app connected and no computer on USB.
+- **What stops:** after 5 s the T2 sends **nothing** on the thruster bus: no
+  identification, polling, probes or fault-list reads.
+- **What goes on:** it still listens (heartbeats, EMCY, boot-ups), and the console works.
+- **Coming back:** when an app connects, it picks up where it was. `Q,<ms>,QUIET` and
+  `Q,<ms>,ACTIVE` show the changes.
+
+### Sharing the bus with DVT
+
+- **Own SDO server:** a controller with its own SDO server keeps being polled through it
+  while DVT works on the default server.
+- **Default server:** on the default server, the T2 pauses that node when it sees a
+  request it didn't send, and resumes after 5 s of quiet: `S,...,PAUSED` /
+  `S,...,RESUMED`.
+
+### Battery bus
+
+- **Batrium Native 2.0:** eight frames at a base address + 0 … + 7.
+  - The base address is found by itself (`bmsbase 0`): +1, +4 and +7 come every
+    100 ms, and the address whose +8 is *not* on the bus is the one.
+  - Or set it with `bmsbase <address>`.
+- **Batrium WatchMon CAN v1.4:** fixed identifiers 0x00111100 … 0x00140400.
+- **TC charger (protocol 1000):**
+  - 0x18FF50E5 from the charger: output voltage and current, status bits (hardware
+    failure, over temperature, input voltage, battery not connected, no command from the
+    BMS);
+  - 0x1806E5F4 from the BMS: maximum voltage and current, charge / stop;
+  - both every second.
+- **Console:** `bms` shows everything. Once a second it prints `B,...` (battery) and
+  `T,...` (charger) lines.
+
+### Sleep and wake-up
+
+- **When it sleeps:** after the thrusters' bus has been quiet for `sleepidle` seconds
+  (60). Not:
+  - while a computer is on USB;
+  - while an app is connected (unless `sleepconn` 1);
+  - in the first 5 minutes after power-up (time to connect and set it up);
+  - while the charger is heard (with the charger check on: it keeps reading a charging
+    battery);
+  - while an app changes settings, or during a firmware update.
+
+  Before sleeping it prints `Z,...,SLEEP,wake on ...` and tells the app.
+- **What wakes it:**
+
+  | Source | When it is armed | Then |
+  |---|---|---|
+  | Thruster traffic (CAN B) | always | awake while there is thruster traffic, Bluetooth on |
+  | Battery-bus traffic (CAN A) | only if the battery bus was **silent** when it went to sleep (e.g. the Batrium switched off), and `bmswake` > 0 | awake at least `bmswake` s (120), Bluetooth on |
+  | Charger check (timer) | otherwise, every `chgcheck` minutes (5; 0 = never) | listens `chglisten` s (5) with Bluetooth off |
+
+- **Battery bus or charger check:** a Batrium that is on sends all the time, so then its
+  bus can't be the wake-up (it would never sleep); the charger check is used instead. The
+  battery-bus wake-up is only for a battery bus that falls silent, such as a Batrium
+  switched off with the main switch: it wakes the T2 when it starts talking again.
+- **The charger check:** a Batrium sends all the time, so its bus can't be the wake-up
+  signal. Instead, the T2 wakes now and then and listens for the TC charger, which reports
+  every second while it has shore power (also when it isn't charging).
+  - Charger heard: Bluetooth goes on and the T2 stays awake while the charger is on, so the
+    app already shows the charging battery when you come aboard.
+  - Nothing heard within `chglisten` s: back to sleep. Bluetooth stays off on those short
+    checks, to save energy.
+  - Thruster traffic during a check also switches Bluetooth on and keeps it awake.
+- **Bluetooth:** on at once after power-up and after a thruster or battery-bus wake-up.
+  After a charger check only once the charger or the thrusters are heard (or a computer is
+  on USB). The console shows `Z,<ms>,BLE ON,<why>`.
+- **Power while asleep:** only the ESP32 sleeps. The board's 5 V converter and both
+  isolated CAN transceivers stay powered (the board can't switch them off), so the board
+  still draws some current. Measure it if the battery budget is tight.
+- `sleep off` disables deep sleep; `sleep` shows all of the above.
+
+### Firmware updates and versions
+
+- **Version:** the firmware version comes from the repository's `VERSION` file. `status`
+  shows it (`firmware 1.2.0 …, partition ota_0`).
+- **How an update works:** the app sends a new firmware over Bluetooth into the other
+  flash slot. The T2 then:
+  - checks it (format, checksum, SHA-256, that it is T2 link firmware) and its
+    **signature**: since 1.3.1 an update is only installed when it is signed with the
+    project's private key (RSA-3072, ESP-IDF "signed apps", checked against the public key
+    in the firmware already running). No eFuses are burnt; a USB flash with the board in
+    hand still works. Only a device paired with the Bluetooth PIN can send an update at all;
+  - switches to it and restarts.
+- **Falling back:** a new firmware that doesn't run for 30 s without a reset is replaced
+  by the previous one at the next start.
+- **Firmware check in the app:** on connect the T2 reports the fingerprint of the key its
+  firmware is signed with and the firmware's SHA-256. The app compares the fingerprint
+  with the project key (built in), warns about unsigned or foreign firmware, and names the
+  release file with the same checksum (Settings → Updates & kiosk → Firmware check). It
+  also refuses to send a file not signed with the project key.
+- **The key:** `private/firmware/t2link_signing_key.pem` (not in git; back it up: without
+  it no update can be made for T2 links in the field, only USB flashes). Its public half
+  and fingerprint are in `Gen4_Batrium_T2LINK/signing/`. GitHub needs it as the secret
+  `T2LINK_SIGNING_KEY` to build the web flasher's firmware.
+- **Bluetooth PIN and pairing:** after 3 failed pairings the T2 refuses new pairings for 10
+  minutes (paired devices are not affected).
+- **First time:** a new board gets its firmware once over USB: in the browser
+  (https://ispointless.github.io/T2_Gen4_Batrium_Link/, Chrome or Edge) or with
+  `pio run -t upload`. From then on, Bluetooth is enough.
+
+### Console
+
+USB-C to a computer, 115200 baud (`pio device monitor`, or any serial terminal). Type `help`
+for the full list.
+
+| Command | Does |
+|---|---|
+| `status` | nodes, settings, BLE, firmware, why it started, CAN state |
+| `nodes` | every node heard on the bus: Gen4 or not, product, software |
+| `node` / `node add <id..>` / `node del <id>` | configured nodes (stored) |
+| `mon <node> add <ms> <key..>` / `del <key>` / `clear` / `list` | stored polling selection; `list` also shows PDO counts |
+| `mon start` / `mon stop` / `mon reset` | polling on / off / all signals afresh |
+| `pdo [on/off]` | the controllers' TPDOs as read and seen / use them |
+| `sig` / `sig <key> [node]` | list the signals / read one now |
+| `faults [node]`, `fault <id>` | active faults; description, cause and action of a fault |
+| `sdo <node> [auto / default / use <req> <resp>]` | which SDO server a node is read through |
+| `read`, `write`, `login`, `logout`, `level`, `use <node>`, `info` | direct access to one node (bench work) |
+| `can [kbit]` | thruster bus state; set its bit rate (stored, restarts) |
+| `busload [reset]` | thruster bus load per kind of traffic, and our own share |
+| `bms` | battery bus: controller, Batrium, charger |
+| `bmskbit <kbit>`, `bmsbase <address>` | battery bus bit rate; Native 2.0 base address (0 = find) |
+| `quiet <0/1>` | send nothing on the thruster bus while nobody listens |
+| `sleep [on/off] [s]`, `sleepconn`, `bootdelay <s>`, `bmswake <s>`, `chgcheck <min>`, `chglisten <s>` | sleep, start-up delay, battery-bus wake-up, charger check |
+| `ble`, `ble pin <6 digits>`, `ble pin off` | Bluetooth state; pairing passkey |
+| `timeout`, `alive`, `probe`, `ident`, `fails`, `retry`, `faultlist` | polling tuning (see `help`) |
+| `config`, `config save`, `config reset` | show / store / reset the stored configuration |
+
+### Console output lines
+
+Lines start with one letter, then the T2's time in ms:
+
+| Line | Meaning |
+|---|---|
+| `R,<ms>,READY` | the start-up delay is over |
+| `N,<ms>,<node>,Gen4,<vendor>,<product>,<revision>,<software>` | a node was identified |
+| `C,<ms>,<node>,<req>,<resp>,server 2 / default / manual` | the SDO channel chosen for a node |
+| `P,<ms>,<node>,<n> TPDO,<cob>:<mapped>,...` | its TPDO set-up was read |
+| `S,<ms>,<node>,ONLINE / OFFLINE / PAUSED / RESUMED` | node state |
+| `F,<ms>,<node>,<count>,<fault ids..>` | a node's active faults |
+| `E,<ms>,<node>,SET / CLEAR,<fault id>,<text>,<EMCY code> <text>,<bytes>` | a fault set or cleared (EMCY) |
+| `M,<ms>,<node>,<key>=<value>,...` | polled values |
+| `B,<ms>,<V>,<A>,<SoC>,<temps>,<cells>` | battery, once per second |
+| `T,<ms>,<V>,<A>,status <bits>,max <V> <A>,<BMS command>` | charger, once per second |
+| `Q,<ms>,QUIET / ACTIVE` | nobody listens / somebody does again |
+| `Z,<ms>,SLEEP,wake on ...` | going to deep sleep |
+
+### Settings stored on the T2
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `can` | 250 | thruster bus bit rate, kbit/s (restarts) |
+| `bmskbit` | 500 | battery bus bit rate, kbit/s (restarts) |
+| `bmsbase` | 0 | Batrium Native 2.0 base address, 0 = find |
+| `pdo` | on | read the TPDO set-ups; values from PDOs that arrive are not polled |
+| `quiet` | on | nothing on the thruster bus while nobody listens |
+| `timeout` | 50 | SDO timeout, ms |
+| `alive` | 1500 | a node is offline after this many ms without a frame |
+| `probe` | 2000 | an absent configured node is probed every … ms |
+| `ident` | 6 | identification attempts |
+| `fails` / `retry` | 3 / 30000 | failures before a value is suspended / its retry period |
+| `faultlist` | on | read the fault list when a node comes online |
+| `sleep` / `sleepidle` | on / 60 | deep sleep after … s of a quiet thruster bus |
+| `sleepconn` | 0 | 1 = sleep also while an app is connected |
+| `bmswake` | 120 | awake s after a battery-bus wake-up (0 = it can't wake it) |
+| `chgcheck` / `chglisten` | 5 / 5 | charger check: every … min, listen … s (0 = never) |
+| `bootdelay` | 10 | listen only for … s after a start |
+| `blepin` | 654321 | Bluetooth PIN, 6 digits (`ble pin <digits>` / `ble pin off`; restarts) |
+
+All of these can be changed in the app too (Basic and Advanced tabs), with Save and a
+confirmation per setting.
+
+### Building and flashing over USB
+
+```
+cd Gen4_Batrium_T2LINK
+pio run -t upload          # board: boards/lilygo_t2can_fd.json, partitions.csv (two OTA slots)
+pio device monitor
+```
+
+### Testing without the boat
+
+With a CANable (slcan firmware) on **CAN B**, two simulated thrusters:
+
+```
+python Gen4_T2LINK_DevKit/sim/gen4_sim.py --bitrate 250000 --node 2 3 --demo --server2 0x681 0x6A1
+python Gen4_T2LINK_DevKit/sim/gen4_sim.py --bitrate 250000 --node 2 3 --demo --pdo 50 --op
+```
+
+- **Typing while it runs:** `2 fault set 0x4F01`, `3 offline`, `3 online`, `2 op`,
+  `2 preop`, …
+- **`--pdo 50 --op`:** operational controllers that send speed, battery voltage and
+  current in a TPDO every 50 ms.
+
+With the CANable on **CAN A**, a simulated WatchMon (Native 2.0) and charger:
+
+```
+python Gen4_T2LINK_DevKit/sim/batrium_sim.py --charger --run-for 300
+```
+
+---
+
+## Part 2: the Gen4 Boat app
+
+### Installing it the first time
+
+The app isn't in the Play Store. It is installed from its APK file.
+
+**Once, on the tablet:**
+1. **Settings → About tablet → Software information**. Tap **Build number** 7 times.
+2. **Settings → Developer options** → switch on **USB debugging**.
+3. Connect the tablet to the computer. Answer "Allow USB debugging?" with **Always allow
+   from this computer**.
+
+**Then, from the computer:**
+
+```
+cd Gen4_Android_App
+./gradlew assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+**Without a computer:** copy the APK to the tablet and tap it in **My Files**. Android
+asks once to allow "Install unknown apps".
+
+**After that,** updates come from GitHub through the app itself (see Updates).
+
+### First start
+
+The T2 link pairs only with its Bluetooth PIN (**654321** unless changed). The app enters
+it by itself when Android asks, so no dialog appears; if the stored PIN is wrong, the next
+request is left to Android's own dialog.
+
+1. **Permissions:** allow **Nearby devices** (Bluetooth; Location on Android 11), and
+   **Location** for the speed over ground from the tablet's GPS.
+2. **Connecting:** the app looks for T2 links and connects to the first one it finds. It
+   remembers that one, and reconnects by itself whenever the connection is lost.
+3. **Controllers:** the controllers of the cards (by default nodes 2 and 3) are added on
+   the T2 if they aren't configured there yet.
+
+### Kiosk mode
+
+The app is meant to be the only thing on the tablet. Settings → Updates & kiosk → **App only** (on by
+default).
+
+- **Basic (works right away): screen pinning.**
+  - Android pins the app; Back and Home don't leave it.
+  - To unpin, hold Back and Recents together. Android can ask for the lock-screen PIN
+    then: Settings → Security → Pin windows → "Ask for PIN before unpinning".
+  - Installing an app update ends the pinning.
+- **Full (recommended for the boat): make the app the device owner.** Once, over USB:
+
+  ```
+  adb shell dpm set-device-owner app.gen4boat.monitor/.AdminReceiver
+  ```
+
+  This only works while the tablet has **no accounts** (Google, Samsung). Remove them
+  first, or start from a factory reset. Then:
+  - the app is the tablet's home screen and starts when the tablet starts;
+  - no status bar, no notifications, no lock screen;
+  - the screen stays on while charging;
+  - the power menu still works (switch off / restart);
+  - app updates install without Android asking again, and the app restarts by itself.
+- **Leaving the kiosk:** Settings → Updates & kiosk → App only **Off**, with the kiosk PIN.
+  - The PIN is **0000** until you change it (Kiosk PIN → Change).
+  - With the kiosk off, Settings → Android settings opens Android's own settings.
+- **Before uninstalling a device-owner app:** Settings → Updates & kiosk → **Release device
+  owner** (PIN).
+
+### The boat screen
+
+- **Left:** a drawing of the boat seen from above, bow up. The default is the Panta Rhei
+  (`Gen4_Android_App/web/boats/panta-rhei.svg`); you can load your own (Display tab).
+  Each card points at an element of the drawing (its "mark"): by default the bow
+  thruster, the motor and the two battery boxes. The mark takes the card's state colour;
+  touching it opens the details.
+- **Right:** a card per part, in the order set in the Display tab. A line joins each mark
+  to its card. Default cards:
+
+  | Card | Size | Big | Small |
+  |---|---|---|---|
+  | Bow thruster (node 3) | slim | speed (rpm), power | direction bars |
+  | Main thruster (node 2) | large | speed (rpm), power, speed over ground (GPS) | torque, heatsink and motor temperature |
+  | Charger (only while it is on) | normal | charging current, charging power, battery charge | output voltage, what the BMS allows |
+  | Battery | normal | state of charge (with bar), power out, current out | voltage, highest temperature |
+
+  - **The charger card** appears only while the TC charger reports. When the thrusters
+    are off it takes their place (typical at the berth); when they are on it is added.
+    Its mark is the steering console (`stuurstand`).
+
+  - **Thruster power** is the controller's battery voltage × battery current.
+  - **Battery power out and current out** are positive while discharging.
+  - **Charge bars:** the battery boxes in the drawing fill with 5 bars, one per 20 %,
+    muted red at the bottom to green at the top; while charging the next bar blinks.
+  - **Power** in kW or W, **speed over ground** in km/h or knots (Basic tab).
+  - The big figures grow with the card.
+- **Charging:** when a charger is on the battery bus, a line under the battery card
+  shows it, e.g. "⚡ Charging 38.5 A at 55.2 V · BMS allows 56.0 V, 40.0 A", or the
+  charger's fault.
+- **Colours:** mark, line and card border take the part's state colour.
+
+  | Colour | Chip | Meaning |
+  |---|---|---|
+  | green | ON | running, no faults |
+  | amber | WARNING | a fault of level 1–2; the BMS limits charging / discharging; a charger fault |
+  | red | FAULT | a fault of level 3–5; the BMS reports "critical not OK" |
+  | blue | STARTING | the T2 is in its start-up delay |
+  | grey | OFF / NO LINK / NOT GEN4 | not heard, no connection, or not a Gen4 |
+
+- **Fault banner:** across the top of a card, with the most severe fault and "(+n)" for
+  how many more.
+- **Grey values:** not updated for 3 s (GPS: 5 s).
+- **Touch** a card or a mark for its details. **⚙** opens the settings.
+
+### The map
+
+Swipe left or right on the boat screen (or tap **MAP** in the header) for the map; swipe on
+its cards or tap **BOAT** to go back.
+
+- **Left:** an offline map of the water, with your boat (the boat drawing, turned to the
+  course) and a dashed line showing where you'll be in one minute at the current speed
+  and course. The speed over ground is shown big at the bottom left.
+- **Right:** the cards, a quarter of the width, with their big figures only. Tap one for
+  its details.
+- **Panning** stops following the boat; **◎ Centre** follows it again. **+ / −** zoom.
+- **Offline:** the map is a file on the tablet (`nl-<date>.pmtiles`, about 830 MB for the
+  Netherlands). Download it under Settings → Updates & kiosk → the release "Map". Over
+  Wi-Fi only: the app refuses it on a metered connection (the boat's 4G router, a hotspot).
+  The newest map file in the updates folder is used; one copied there over USB works too.
+- **The map data:** OpenStreetMap, cut out of Protomaps' daily build by
+  `.github/workflows/map.yml` (monthly; `tools/make_map.sh` does the same locally, also for
+  another region). Water, waterways and their names, bridges (in amber), roads,
+  buildings, places. Style and fonts are in the app (`assets/map`).
+- **Route:** tap **Route**, then the destination on the map. The shortest way over the
+  water from the boat's GPS position (without a fix: tap the start, then the
+  destination), with one-way canals only in their direction (OSM `oneway`,
+  `oneway:boat`, as in Amsterdam). It shows distance, time and arrival at 7 km/h and the
+  waterways it follows, and counts down as you go. **Clear route** removes it. The
+  network is the file `nl-waterways-<date>.json.gz` of the release "Map" (a few MB; made
+  with the map by `tools/make_map.sh` from Geofabrik's OpenStreetMap extract and
+  `tools/make_waterways.py`).
+- **Not yet:** speed limits, locks and bridge clearances (Rijkswaterstaat data), tapping a
+  waterway for its details.
+- **How it is built:** the map is native (MapLibre Android, `MapController.kt`) and lies
+  *under* the web page; the page leaves its map area transparent, and touches there go to
+  the map. Position and course come straight from the GPS, not through the page.
+
+### Direction bars
+
+- **Bars:** 5 to each side, PORT left and STBD right. One bar lights per 20 % of torque
+  demand. On by default for the bow thruster (Display tab: "Direction bars").
+- **Arrow:** one appears in the drawing beside the mark, on the side being pushed.
+- **Checking the sign:** if a starboard push lights the PORT bars, change Advanced →
+  Thruster directions.
+
+### Details screens
+
+- **Thruster:**
+  - 24 values;
+  - the active faults, most severe first, with code, level, cause and action;
+  - the controller's identity.
+  - While it is open, that thruster is polled faster.
+- **Battery:**
+  - 16 values (voltage, current, power, SoC, SoH, capacity, cells, temperatures, data
+    age);
+  - the WatchMon's status flags;
+  - the **charger** (output, status, what the BMS allows and says);
+  - the WatchMon's identity.
+
+### Settings
+
+Four tabs. Settings on the **tablet** apply at once (Display: with Save). Settings on the
+**T2** are marked when changed and sent only with **Save on the T2 link**. The app then
+reads them back: each row shows "✓ received by the T2 link", or what went wrong. Settings
+that restart the T2 (bit rates, Batrium base, Bluetooth PIN) ask first, and are checked
+again when it reconnects.
+
+**Basic**
+
+| Setting | Stored on | Default |
+|---|---|---|
+| Power in kW / W; speed in km/h / knots | tablet | kW, km/h |
+| Brightness: System / Night / 50 % / Full | tablet | System |
+| Speed from the tablet's GPS | tablet | on |
+| Choose another T2 link | tablet | the first one found |
+| Sleep when the thrusters are off; after … | T2 | on, 1 min |
+| Sleep also while this app is connected | T2 | no |
+| Asleep: look for the shore charger every …; listening for … | T2 | 5 min, 5 s |
+| Change Bluetooth PIN: enter the new PIN twice | T2 and tablet | 654321 |
+
+**Display**
+
+- **Boat name** (top bar) and **boat drawing**: Load… takes an SVG file; Default goes back.
+  Scripts and links in a loaded drawing are removed.
+- **Cards:** up to 3 Gen4 controllers and the battery. Per card:
+  - name, order (↑ ↓), size (Slim / Normal / Large);
+  - **Node ID:** a node already used by another card can't be chosen;
+  - **Marks:** which element of the drawing it points at (all elements with an id);
+  - **Direction bars** (controllers);
+  - **values:** add / remove, Big or Small, and for a controller how often each is
+    polled (100 ms to 2 s). Speed over ground (GPS) can go on any card. The battery's
+    values are sent by the battery itself and cost nothing.
+  - **Remove** (controllers) or Hidden (battery).
+- **Bus load (estimate):** reads per second per controller (a Gen4 answers about
+  100–200 per second; above 100 the card warns) and the share of the thruster bus. Values
+  that arrive in PDOs aren't polled, so the real load can be lower.
+- **Save** keeps it on the tablet and tells the T2 which controllers to read: it adds new
+  ones and removes the ones taken off, and confirms each ("node 4 added on the T2 link
+  ✓"). **Undo** goes back to what is saved.
+
+**Advanced** (T2, with Save)
+
+- Thruster directions (tablet);
+- CAN bit rates (thruster bus, battery bus), Batrium base address;
+- PDO mode (off / listen / read), quiet, start-up delay, battery-bus wake-up;
+- SDO timeout, offline time, probing, identification attempts, failures and retry, fault
+  list on online;
+- Poll all signals afresh; the battery bus state.
+
+**Updates & kiosk:** see below.
+
+### Updates (app and T2 firmware)
+
+Settings → **Updates & kiosk**:
+
+- **Releases:** "Check now" lists the releases of the GitHub repository (needs internet).
+  - Each release can hold the app (`gen4boat-<version>.apk`) and the T2 firmware
+    (`t2link-<version>.bin`).
+  - Each file is marked newer / installed / older.
+- **Download:** stores the file on the tablet, so it can be used later without internet
+  (e.g. download at home, flash on the water).
+  - Files can also be put in the folder shown there (`Android/data/app.gen4boat.monitor/
+    files/updates`) over USB. They then appear under "Other files on the tablet".
+- **Install (app):** after you confirm, the app closes and starts again with the new
+  version. Its settings are kept.
+  - Without device owner, Android asks once to allow this app to install updates, and
+    confirms each install itself.
+- **Flash (T2 firmware):** after you confirm, the firmware is sent over Bluetooth.
+  - This takes about 2½ minutes.
+  - The thrusters are not affected, but the screens show no new values meanwhile.
+  - The T2 checks the firmware, restarts, and the app reconnects.
+  - If anything goes wrong, the T2 keeps (or goes back to) its old firmware.
+
+### Fault texts
+
+The Gen4 fault descriptions (message, cause, action) are part of the app and the T2
+firmware: `shared/components/gen4core/gen4_faults_table.c`, generated from the
+controller's fault list.
+
+### Header
+
+- **Link dot:** blue when connected; amber, blinking while searching, connecting or
+  loading.
+- **Next to the dot:** what the link is doing, e.g. "T2 link asleep (thrusters' CAN bus
+  quiet)".
+- **Advanced motor parameters** (Basic tab, default off): the thruster details show 10
+  everyday values; on, all 24 (cutbacks, modulation, voltages, status words, estimates).
+  Off also means they aren't polled.
+- **Tablet battery:** its charge, with ⚡ while charging; red below 20 %, amber below 40 %.
+- **GPS:** with the number of satellites used in the fix: red below 5 (speed
+  unreliable), amber 5–7, green 8 or more; grey without a fix. (Website version: by the
+  stated accuracy, ≤ 5 m green, ≤ 15 m amber.)
+- **Clock:** on the right.
+
+### Website version
+
+The same display in a browser, for a laptop or phone:
+https://ispointless.github.io/T2_Gen4_Batrium_Link/app/
+
+- **Browsers:** Chrome or Edge (computer, Android), Bluefy (iPhone, iPad): they have Web
+  Bluetooth. Tap *Connect to a T2 link* and choose it in the browser's list.
+- **View only:** the Basic tab (units, GPS) and the Display tab (stored in the browser)
+  are there; nothing is changed on the T2 link (no Advanced, no Save on the T2, no
+  controllers added). It does ask the T2 to poll the cards' values while it is connected.
+- **Speed over ground:** from the device's location, if allowed.
+- **Demo:** `app/#demo`.
+
+### Installing the T2 firmware from the browser
+
+https://ispointless.github.io/T2_Gen4_Batrium_Link/ (Chrome or Edge on a computer)
+installs the firmware over USB with ESP Web Tools. "Erase device" is ticked for a first
+install; untick it to keep the T2's settings on a re-install. The bootloader, partition
+table, OTA data and app are written separately, so without erasing, the stored settings
+(NVS) stay.
+
+### How it is built
+
+- **Kotlin shell** (`app/src/main/java/…`):
+  - `MainActivity`: a full-screen, landscape, always-on WebView;
+  - `BleBridge`: Bluetooth LE (scan, connect, MTU 247, notifications, writes with
+    retries);
+  - `Updater`: GitHub releases, downloads, app install;
+  - `Kiosk` + `AdminReceiver`: kiosk mode.
+- **GPS:** `Gps` (the GPS receiver only, 1 Hz; no network location).
+- **The screens are a web page** (`Gen4_Android_App/web`): `app.js`, `ble.js`,
+  `app.css`, `boats/`. `tools/build_web.py` adds the protocol client, the fault texts and
+  the default drawing, for the app (Gradle runs it) and for the website.
+  - **Demo:** `index.html#demo` shows made-up values in any browser, for working on the
+    screens without a T2.
+- **Protocol:** the tested JavaScript client `shared/clients/js/gen4link.js`, copied in at
+  build time.
+- **Fault texts:** from `shared/components/gen4core/gen4_faults_table.c`.
+
+### Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| "Looking for the T2 link…" stays | Is the T2 powered and awake? It wakes on thruster traffic. Bluetooth on? |
+| Values grey | No new values for 3 s: node offline, T2 paused (DVT), or a slow connection |
+| Thruster OFF while it runs | Node ID in Settings matches the controller? `nodes` on the T2 console shows what it hears |
+| Battery OFF | `bms` on the T2 console: frames counted? Right bit rate (`bmskbit`)? Wiring on CAN A? |
+| Many `bus-err` in `can` | Termination at both ends, CAN-H / CAN-L swapped, ground |
+| Firmware update failed | Try again close to the T2. The T2 keeps its old firmware. |

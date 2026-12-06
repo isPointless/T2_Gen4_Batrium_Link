@@ -1,0 +1,31 @@
+CONFIG_IDF_TARGET="esp32s3"
+# 1 ms tick: SDO waits of a few ms must not round to 0 or 10 ms
+CONFIG_FREERTOS_HZ=1000
+# console on the S3's built-in USB (USB Serial/JTAG)
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# two 3 MB app slots (partitions.csv): firmware updates over BLE; a new image that
+# doesn't confirm itself (ota_confirm, after 30 s) is rolled back at the next start
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# BLE (NimBLE): the data interface, peripheral only, up to 3 clients
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=3
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=247
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=6144
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+# Signed firmware: an update over BLE is only accepted when it is signed with the
+# project's private key (RSA-3072, Secure Boot V2 scheme, checked against the public key
+# in the running firmware's signature block). No eFuses are burnt; a USB flash with the
+# board in hand still works. The key is not in git: ../private/firmware (CI: the secret
+# T2LINK_SIGNING_KEY). Builders of their own firmware make their own key:
+#   openssl genrsa -out ../private/firmware/t2link_signing_key.pem 3072
+CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
+CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
+CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
+CONFIG_SECURE_BOOT_SIGNING_KEY="../private/firmware/t2link_signing_key.pem"

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- a boat seen from above, bow up, with the propeller at the transom -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#E6EEF4" android:strokeWidth="3.5" android:fillColor="#00000000"
+        android:strokeLineJoin="round"
+        android:pathData="M54,26 C63,36 68,44 68,52 L66,78 L42,78 L40,52 C40,44 45,36 54,26 Z" />
+    <path android:fillColor="#3FB6FF" android:pathData="M44,40 h20 v4 h-20 z" />
+    <path android:fillColor="#4CD07D" android:pathData="M48,62 h12 v8 h-12 z" />
+    <path android:fillColor="#3FB6FF" android:pathData="M50,80 h8 v5 h-8 z" />
+</vector>

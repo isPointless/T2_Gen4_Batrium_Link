@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Device owner (kiosk): no policies beyond what a device owner may do anyway. -->
+<device-admin>
+    <uses-policies />
+</device-admin>

@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#131D26">
+<title>Gen4 Boat</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<header id="top">
+  <button id="btn-back" class="hbtn" hidden aria-label="Back">&#x2039;&nbsp;Back</button>
+  <div id="title">GEN4 BOAT</div>
+  <div id="chip" class="chip" hidden></div>
+  <div id="link"><span id="link-dot"></span><span id="link-text">Starting…</span></div>
+  <div id="gps-ind" hidden title="GPS"></div>
+  <div id="tab-bat" hidden title="Tablet battery"><span class="cell"><span class="lvl"></span></span><span class="pct"></span></div>
+  <div id="clock"></div>
+  <button id="btn-map" class="hbtn" hidden aria-label="Map">MAP</button>
+  <button id="btn-settings" class="hbtn icon" aria-label="Settings">&#x2699;</button>
+</header>
+
+<main>
+  <!-- ======================= boat screen: the boat drawing, one card per part (settings: Display) -->
+  <section id="scr-home" class="screen">
+    <div id="boat-wrap"></div>
+    <svg id="leaders"></svg>
+    <div id="cards"></div>
+  </section>
+
+  <!-- ======================= map: the native map shows through the transparent map area (MapController.kt) -->
+  <section id="scr-map" class="screen" hidden>
+    <div id="map-area">
+      <div id="map-msg" hidden></div>
+      <div id="sog-badge" class="hole"><b>--</b><i></i><s>speed over ground</s></div>
+      <div id="route-panel" class="hole" hidden>
+        <div id="route-text"></div>
+        <div class="btns"><button class="hbtn" id="route-clear">Clear route</button></div>
+      </div>
+      <div class="mapbtns">
+        <button id="map-route" class="hbtn hole">Route</button>
+        <button id="map-follow" class="hbtn hole" hidden>&#x25CE; Centre</button>
+        <button class="hbtn hole" data-z="1">+</button>
+        <button class="hbtn hole" data-z="-1">&minus;</button>
+      </div>
+    </div>
+    <div id="mapcards"></div>
+  </section>
+
+  <!-- ======================= thruster details -->
+  <section id="scr-node" class="screen" hidden>
+    <div id="tiles-node" class="tiles"></div>
+    <div class="side-panels">
+      <div class="panel"><h3>ACTIVE FAULTS</h3><div id="node-faults" class="faults"></div></div>
+      <div class="panel"><h3>CONTROLLER</h3><div id="node-ident" class="kv"></div></div>
+    </div>
+  </section>
+
+  <!-- ======================= battery details -->
+  <section id="scr-battery" class="screen" hidden>
+    <div id="tiles-bat" class="tiles"></div>
+    <div class="side-panels">
+      <div class="panel"><h3>STATUS</h3><div id="bat-flags" class="kv"></div></div>
+      <div class="panel"><h3>CHARGER</h3><div id="bat-chg" class="kv"></div></div>
+      <div class="panel"><h3>WATCHMON</h3><div id="bat-dev" class="kv"></div></div>
+    </div>
+  </section>
+
+  <!-- ======================= settings: tabs -->
+  <section id="scr-settings" class="screen" hidden>
+    <nav id="tabs">
+      <button data-tab="basic" class="on">Basic</button>
+      <button data-tab="display">Display</button>
+      <button data-tab="advanced" class="app-only">Advanced</button>
+      <button data-tab="system" class="app-only">Updates &amp; kiosk</button>
+    </nav>
+    <div class="settings scroll">
+
+      <!-- ---------------- basic -->
+      <div class="tab" id="tab-basic">
+        <h3>UNITS</h3>
+        <div class="set"><label>Power</label>
+          <div class="seg" id="set-pwr"><button data-v="kW">kW</button><button data-v="W">W</button></div></div>
+        <div class="set"><label>Speed over ground</label>
+          <div class="seg" id="set-spd"><button data-v="kmh">km/h</button><button data-v="kn">knots</button></div></div>
+
+        <h3>SCREEN</h3>
+        <div class="set app-only"><label>Brightness</label>
+          <div class="seg" id="set-bright"><button data-v="-1">System</button><button data-v="0.15">Night</button><button data-v="0.5">50 %</button><button data-v="1">Full</button></div></div>
+        <div class="set"><label>Speed from the tablet's GPS</label>
+          <div class="seg" id="set-gps"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
+        <p class="note" id="gps-note"></p>
+        <div class="set"><label>Advanced motor parameters<small>thruster details: also cutbacks, modulation, voltages, status words, estimates</small></label>
+          <div class="seg" id="set-adv"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
+
+        <h3>T2 LINK</h3>
+        <div class="set"><label>Connection</label><span id="set-conn" class="val"></span></div>
+        <div class="set"><label>Choose another T2 link</label><button class="btn" id="btn-choose">Search&hellip;</button></div>
+        <div class="app-only">
+          <div class="set"><label>Bluetooth PIN<small>the T2 link only pairs with it; default 654321</small></label>
+            <div class="ctl"><span class="note" id="pin-msg"></span><button class="btn" id="btn-pinchange">Change Bluetooth PIN&hellip;</button></div></div>
+          <div id="t2-basic"></div>
+          <div class="saverow"><span class="note" id="t2-basic-msg"></span><button class="btn primary" id="t2-basic-save" disabled>Save on the T2 link</button></div>
+          <p class="note">Sleep saves the boat's battery: the T2 link sleeps when the thrusters are off, and wakes up
+            when they are switched on. While asleep it can look for the shore charger now and then, so it already reads
+            the battery when you come back to a charging boat. Bluetooth stays off on those short checks unless the
+            charger is found.</p>
+        </div>
+      </div>
+
+      <!-- ---------------- display: boat, cards, what each shows -->
+      <div class="tab" id="tab-display" hidden>
+        <h3>BOAT</h3>
+        <div class="set"><label>Boat name (top bar)</label><input id="set-name" class="text" maxlength="24"></div>
+        <div class="set"><label>Boat drawing (SVG)</label>
+          <span><button class="btn" id="btn-svg">Load&hellip;</button> <button class="btn" id="btn-svg-reset">Default</button></span>
+          <input type="file" id="svg-file" accept=".svg,image/svg+xml" hidden></div>
+        <p class="note">The drawing's elements with an id can be pointed at by a card (the "Marks" choice below);
+          the default drawing has <i>boegschroef_motor</i>, <i>motor_kader</i>, <i>stuurstand</i> and <i>accus</i>. How to make a
+          drawing: docs/BOAT_DRAWING.md in the GitHub repository.</p>
+
+        <h3>CARDS ON THE HOME SCREEN</h3>
+        <div id="cardlist"></div>
+        <div class="saverow"><button class="btn" id="btn-addnode">+ Add a thruster</button>
+          <button class="btn" id="btn-defaults">Back to the defaults</button></div>
+
+        <h3>BUS LOAD (ESTIMATE)</h3>
+        <div id="busload" class="panel"></div>
+
+        <div class="saverow sticky"><span class="note" id="disp-msg"></span>
+          <button class="btn" id="disp-undo" disabled>Undo</button>
+          <button class="btn primary" id="disp-save" disabled>Save</button></div>
+      </div>
+
+      <!-- ---------------- advanced: the T2 link's CAN and polling settings -->
+      <div class="tab" id="tab-advanced" hidden>
+        <h3>THRUSTER DIRECTIONS</h3>
+        <div id="dirs"></div>
+        <h3>T2 LINK (CAN)</h3>
+        <div id="t2-adv"></div>
+        <div class="saverow"><span class="note" id="t2-adv-msg"></span><button class="btn primary" id="t2-adv-save" disabled>Save on the T2 link</button></div>
+        <div class="set"><label>Poll all signals afresh</label><button class="btn" id="btn-monreset">&#x21BB; Reset</button></div>
+        <div class="set"><label>Battery CAN</label><span id="set-bms" class="val"></span></div>
+      </div>
+
+      <!-- ---------------- updates, kiosk, about -->
+      <div class="tab" id="tab-system" hidden>
+        <h3>UPDATES</h3>
+        <div class="set"><label>This app</label><span id="ver-app" class="val"></span></div>
+        <div class="set"><label>T2 link firmware</label><span id="ver-fw" class="val"></span></div>
+        <div class="set"><label>Firmware check<small>signing key and checksum the T2 link reports for the firmware it runs</small></label><span id="fw-check" class="val"></span></div>
+        <div class="set"><label>Releases on GitHub</label><button class="btn" id="btn-releases">Check now</button></div>
+        <div id="rel-list"></div>
+        <div id="dl-list"></div>
+        <p class="note">Downloads are kept on the tablet, for use without internet (folder: <span id="upd-folder"></span>).
+          Nothing is installed or flashed until you confirm.</p>
+
+        <h3>KIOSK</h3>
+        <div class="set"><label>App only (kiosk mode)</label>
+          <div class="seg" id="set-kiosk"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
+        <div class="set"><label>Kiosk PIN</label><button class="btn" id="btn-pin">Change&hellip;</button></div>
+        <div class="set" id="row-android"><label>Android settings</label><button class="btn" id="btn-android">Open</button></div>
+        <div class="set" id="row-owner" hidden><label>Release device owner (before uninstalling)</label><button class="btn" id="btn-owner">Release&hellip;</button></div>
+        <p class="note" id="kiosk-note"></p>
+      </div>
+
+      <h3>ABOUT</h3>
+      <p class="note" id="about"></p>
+    </div>
+  </section>
+
+  <!-- ======================= choosing a T2 link -->
+  <section id="scr-connect" class="screen" hidden>
+    <div class="connect">
+      <h2>Looking for the T2 link&hellip;</h2>
+      <p class="note" id="connect-note">Make sure the T2 link is powered. It shows up here as &ldquo;Gen4Link-&hellip;&rdquo;.</p>
+      <div id="found"></div>
+      <button class="btn" id="btn-perm" hidden>Allow Bluetooth</button>
+      <button class="btn primary big" id="btn-webble" hidden>Connect to a T2 link&hellip;</button>
+      <button class="btn" id="btn-demo" hidden>Show a demo</button>
+    </div>
+  </section>
+</main>
+
+<div id="toast" hidden></div>
+
+<div id="modal" hidden>
+  <div class="box">
+    <h2 id="modal-title"></h2>
+    <p id="modal-text"></p>
+    <input id="modal-input" type="password" inputmode="numeric" autocomplete="off" hidden>
+    <div id="modal-progress" hidden><div id="modal-bar"></div></div>
+    <div class="btns"><button class="btn" id="modal-no">Cancel</button><button class="btn primary" id="modal-yes">OK</button></div>
+  </div>
+</div>
+
+<script src="site.js"></script>
+<script src="gen4link.js"></script>
+<script src="faults.js"></script>
+<script src="boat.js"></script>
+<script src="ble.js"></script>
+<script src="fwimage.js"></script>
+<script src="router.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

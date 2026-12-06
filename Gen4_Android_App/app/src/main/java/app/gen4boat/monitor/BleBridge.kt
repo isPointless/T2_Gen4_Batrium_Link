@@ -1,0 +1,327 @@
+package app.gen4boat.monitor
+
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelUuid
+import android.util.Base64
+import android.util.Log
+import android.webkit.JavascriptInterface
+import org.json.JSONObject
+import java.util.UUID
+
+/**
+ * Bluetooth LE for the web page: scan for T2 links, connect, write request fragments,
+ * deliver event fragments. Exposed to JavaScript as `Native` (see web/ble.js, which
+ * wraps it as a transport for gen4link.js).
+ *
+ * JavaScript -> here:  scan(), stopScan(), connect(address), write(id, base64),
+ *                      disconnect(), state()
+ * here -> JavaScript:  window.BLE.onScan(json), .onState(json), .onData(base64),
+ *                      .onWrite(id, ok)
+ *
+ * Pairing: a T2 link with a Bluetooth PIN (default 654321) only talks to a paired
+ * device. When Android asks for the PIN, this answers with the stored one (setPin /
+ * pin()), so no Android dialog is needed (it would be hidden in kiosk mode). If that
+ * PIN is wrong, the next request in this session is left to Android's own dialog.
+ *
+ * Android allows one GATT operation at a time; gen4link.js already waits for each
+ * write before the next, and the connection set-up (MTU, services, notifications)
+ * runs as a chain of callbacks before the link is reported open.
+ */
+@SuppressLint("MissingPermission")   // MainActivity asks for the permissions before the page starts
+class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
+
+    companion object {
+        const val TAG = "Gen4Ble"
+        val SERVICE: UUID = UUID.fromString("7a3c0001-5d0e-4b8f-9b6a-2f6c1e4d8a10")
+        val REQUEST: UUID = UUID.fromString("7a3c0002-5d0e-4b8f-9b6a-2f6c1e4d8a10")
+        val EVENT: UUID = UUID.fromString("7a3c0003-5d0e-4b8f-9b6a-2f6c1e4d8a10")
+        val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        const val WANT_MTU = 247
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val adapter: BluetoothAdapter? =
+        (ctx.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+
+    private var gatt: BluetoothGatt? = null
+    private var reqChar: BluetoothGattCharacteristic? = null
+    private var mtu = 23
+    private var state = "idle"           // idle, connecting, open
+    private var address: String? = null
+    private var name: String? = null
+    private var pendingWrite = -1
+    private var pendingData: ByteArray? = null
+    private var tries = 0
+    private var scanning = false
+
+    // ------------------------------------------------------------- pairing (Bluetooth PIN)
+
+    private val prefs = ctx.getSharedPreferences("ble", Context.MODE_PRIVATE)
+    private val autoTried = mutableSetOf<String>()
+
+    /** the PIN this app answers with when the T2 link asks for one */
+    @JavascriptInterface
+    fun pin(): String = prefs.getString("pin", "654321") ?: "654321"
+
+    @JavascriptInterface
+    fun setPin(pin: String): Boolean {
+        if (!Regex("[0-9]{6}").matches(pin)) return false
+        prefs.edit().putString("pin", pin).apply()
+        autoTried.clear()
+        return true
+    }
+
+    private val pairing = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            @Suppress("DEPRECATION")
+            val dev: BluetoothDevice = (if (Build.VERSION.SDK_INT >= 33)
+                i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+            else i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)) ?: return
+            if (dev.address != address) return
+            val variant = i.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, -1)
+            Log.i(TAG, "pairing request, variant $variant")
+            if (variant != BluetoothDevice.PAIRING_VARIANT_PIN && variant != 1 /* passkey */) return
+            if (!autoTried.add(dev.address)) {                  // ours was wrong: Android's dialog
+                report(state, "Bluetooth PIN not accepted: enter the T2 link's PIN")
+                return
+            }
+            try {
+                dev.setPin(pin().toByteArray())
+                if (isOrderedBroadcast) abortBroadcast()
+            } catch (e: Exception) { Log.w(TAG, "setPin: ${e.message}") }
+        }
+    }
+
+    init {
+        val f = IntentFilter(BluetoothDevice.ACTION_PAIRING_REQUEST).apply { priority = IntentFilter.SYSTEM_HIGH_PRIORITY - 1 }
+        if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(pairing, f, Context.RECEIVER_EXPORTED)
+        else ctx.registerReceiver(pairing, f)
+    }
+
+    // ------------------------------------------------------------- to JS
+
+    private fun call(fn: String, arg: String) = main.post { js("window.BLE && window.BLE.$fn($arg)") }
+
+    private fun report(newState: String, error: String? = null) {
+        state = newState
+        val o = JSONObject()
+            .put("state", state).put("mtu", mtu)
+            .put("address", address ?: "").put("name", name ?: "")
+            .put("bluetoothOn", adapter?.isEnabled == true)
+        if (error != null) o.put("error", error)
+        call("onState", JSONObject.quote(o.toString()))
+    }
+
+    // ------------------------------------------------------------- scanning
+
+    private val scanCb = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, r: ScanResult) {
+            val n = r.scanRecord?.deviceName ?: r.device.name ?: ""
+            val o = JSONObject().put("address", r.device.address).put("name", n).put("rssi", r.rssi)
+            call("onScan", JSONObject.quote(o.toString()))
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            scanning = false
+            report(state, "scan failed ($errorCode)")
+        }
+    }
+
+    @JavascriptInterface
+    fun scan() = main.post {
+        val sc = adapter?.bluetoothLeScanner
+        if (adapter?.isEnabled != true || sc == null) { report(state, "Bluetooth is off"); return@post }
+        if (scanning) return@post
+        val filter = ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE)).build()
+        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+        try {
+            sc.startScan(listOf(filter), settings, scanCb)
+            scanning = true
+        } catch (e: Exception) {
+            report(state, "scan: ${e.message}")
+        }
+    }
+
+    @JavascriptInterface
+    fun stopScan() = main.post {
+        if (scanning) try { adapter?.bluetoothLeScanner?.stopScan(scanCb) } catch (_: Exception) {}
+        scanning = false
+    }
+
+    // ------------------------------------------------------------- connection
+
+    @JavascriptInterface
+    fun connect(addr: String) = main.post {
+        stopScan()
+        closeGatt()
+        val dev: BluetoothDevice = try { adapter!!.getRemoteDevice(addr) } catch (e: Exception) {
+            report("idle", "bad address $addr"); return@post
+        }
+        address = addr
+        name = dev.name
+        mtu = 23
+        report("connecting")
+        gatt = if (Build.VERSION.SDK_INT >= 23)
+            dev.connectGatt(ctx, false, gattCb, BluetoothDevice.TRANSPORT_LE)
+        else dev.connectGatt(ctx, false, gattCb)
+    }
+
+    @JavascriptInterface
+    fun disconnect() = main.post {
+        closeGatt()
+        report("idle")
+    }
+
+    @JavascriptInterface
+    fun state(): String = state
+
+    private fun closeGatt() {
+        gatt?.let { try { it.disconnect(); it.close() } catch (_: Exception) {} }
+        gatt = null
+        reqChar = null
+        if (pendingWrite >= 0) { call("onWrite", "$pendingWrite, false, -2"); pendingWrite = -1 }
+        pendingData = null
+    }
+
+    /** Write with response. Android may refuse a write while its stack is busy
+     *  (status 201 on Android 13+), and a write can fail at the GATT level: both are
+     *  retried a few times before the page hears of a failure. */
+    @JavascriptInterface
+    fun write(id: Int, b64: String) = main.post {
+        if (gatt == null || reqChar == null || state != "open") { call("onWrite", "$id, false, -1"); return@post }
+        pendingWrite = id
+        pendingData = Base64.decode(b64, Base64.NO_WRAP)
+        tries = 0
+        attempt()
+    }
+
+    private fun attempt() {
+        val g = gatt
+        val c = reqChar
+        val data = pendingData
+        val id = pendingWrite
+        if (g == null || c == null || data == null || id < 0) return
+        tries++
+        val code = if (Build.VERSION.SDK_INT >= 33) {
+            g.writeCharacteristic(c, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+        } else {
+            @Suppress("DEPRECATION")
+            run {
+                c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                c.value = data
+                if (g.writeCharacteristic(c)) BluetoothGatt.GATT_SUCCESS else 201
+            }
+        }
+        if (code == BluetoothGatt.GATT_SUCCESS) return                 // onCharacteristicWrite follows
+        retryOrFail(code)
+    }
+
+    private fun retryOrFail(code: Int) {
+        val id = pendingWrite
+        if (id < 0) return
+        if (tries < 8 && state == "open") { main.postDelayed({ if (pendingWrite == id) attempt() }, 15L * tries); return }
+        Log.w(TAG, "write $id failed: $code after $tries tries")
+        pendingWrite = -1
+        pendingData = null
+        call("onWrite", "$id, false, $code")
+    }
+
+    private fun fail(g: BluetoothGatt, why: String) {
+        Log.w(TAG, why)
+        if (g == gatt) { closeGatt(); report("idle", why) }
+    }
+
+    private val gattCb = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) = main.post {
+            if (g != gatt) return@post
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                if (!g.requestMtu(WANT_MTU)) g.discoverServices()
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                fail(g, if (status == 0) "disconnected" else "connection lost ($status)")
+            }
+        }.let {}
+
+        override fun onMtuChanged(g: BluetoothGatt, value: Int, status: Int) = main.post {
+            if (g != gatt) return@post
+            if (status == BluetoothGatt.GATT_SUCCESS) mtu = value
+            g.discoverServices()
+        }.let {}
+
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) = main.post {
+            if (g != gatt) return@post
+            val svc = g.getService(SERVICE) ?: return@post fail(g, "not a T2 link (no Gen4 service)")
+            val req = svc.getCharacteristic(REQUEST)
+            val evt = svc.getCharacteristic(EVENT)
+            if (req == null || evt == null) return@post fail(g, "Gen4 service incomplete")
+            reqChar = req
+            g.setCharacteristicNotification(evt, true)
+            val d = evt.getDescriptor(CCCD) ?: return@post fail(g, "no notification descriptor")
+            val ok = if (Build.VERSION.SDK_INT >= 33) {
+                g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothGatt.GATT_SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                run { d.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE; g.writeDescriptor(d) }
+            }
+            if (!ok) fail(g, "can't enable notifications")
+        }.let {}
+
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) = main.post {
+            if (g != gatt) return@post
+            if (status != BluetoothGatt.GATT_SUCCESS) return@post fail(g, "notifications refused ($status)")
+            Log.i(TAG, "open: $address mtu $mtu")
+            report("open")
+        }.let {}
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) = main.post {
+            if (g != gatt) return@post
+            val id = pendingWrite
+            if (id < 0) return@post
+            if (status != BluetoothGatt.GATT_SUCCESS) { retryOrFail(status); return@post }
+            pendingWrite = -1
+            pendingData = null
+            call("onWrite", "$id, true, 0")
+        }.let {}
+
+        // Android 13+: value passed in; earlier: read from the characteristic.
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
+            if (c.uuid == EVENT) deliver(value)
+        }
+
+        @Deprecated("Android 12 and earlier")
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT < 33 && c.uuid == EVENT) deliver(c.value ?: return)
+        }
+    }
+
+    private fun deliver(value: ByteArray) {
+        val b64 = Base64.encodeToString(value, Base64.NO_WRAP)
+        call("onData", "'$b64'")
+    }
+
+    fun shutdown() {
+        stopScan()
+        closeGatt()
+        try { ctx.unregisterReceiver(pairing) } catch (_: Exception) {}
+    }
+}

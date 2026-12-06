@@ -1,0 +1,49 @@
+# Offline map for the app: the Netherlands cut out of Protomaps' daily OpenStreetMap build
+# (tools/make_map.sh), published as the assets nl-<date>.pmtiles and the routing network
+# nl-waterways-<date>.json.gz of the release "map"
+# (a pre-release, so that "latest release" stays the app and firmware). The app lists it
+# under Settings -> Updates and downloads it over Wi-Fi only.
+# Runs on the 1st of each month, and by hand (Actions -> Run workflow).
+name: Map (offline)
+
+on:
+  schedule:
+    - cron: "0 4 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write    # the release "map"
+
+jobs:
+  map:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Install the pmtiles CLI and osmium
+        run: |
+          go install github.com/protomaps/go-pmtiles@latest
+          sudo apt-get update && sudo apt-get install -y osmium-tool
+
+      - name: Make the map
+        run: PMTILES="$(go env GOPATH)/bin/go-pmtiles" tools/make_map.sh
+
+      - name: Publish as the release "map"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=$(cat release/map/latest.txt)
+          if ! gh release view map >/dev/null 2>&1; then
+            gh release create map --prerelease --latest=false --title "Map: the Netherlands (offline)" \
+              --notes "Offline map for the Gen4 Boat app (Settings > Updates; download over Wi-Fi). Map data © OpenStreetMap contributors (ODbL), tiles by Protomaps. Updated monthly."
+          fi
+          gh release upload map $files --clobber
+          # keep only the new map and waterways
+          keep=$(for f in $files; do basename "$f"; done)
+          for old in $(gh release view map --json assets -q '.assets[].name'); do
+            echo "$keep" | grep -qx "$old" || gh release delete-asset map "$old" -y
+          done

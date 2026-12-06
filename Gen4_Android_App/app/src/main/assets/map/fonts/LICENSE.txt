@@ -1,0 +1,2 @@
+Noto Sans glyphs (Latin ranges), from https://github.com/protomaps/basemaps-assets.
+Noto fonts: SIL Open Font License 1.1, https://openfontlicense.org

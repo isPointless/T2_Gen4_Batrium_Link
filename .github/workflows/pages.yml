@@ -1,0 +1,73 @@
+# Website on GitHub Pages: the T2 link's browser flasher (web-flasher/) and the boat
+# display's website version (web-flasher/app/, view only over Web Bluetooth).
+# Runs when a release tag (v1.2.3) is pushed, and by hand (Actions -> Run workflow).
+# One-time setup in the repository: Settings -> Pages -> Source: "GitHub Actions".
+# The Android app (.apk) is not built here: it needs the private signing key
+# (tools/release.sh builds and publishes it).
+name: Website (flasher and display)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write       # publish
+  id-token: write    # required by deploy-pages
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('Gen4_Batrium_T2LINK/platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Host tests
+        run: shared/tests/host/run.sh
+
+      - name: Firmware signing key (repository secret T2LINK_SIGNING_KEY)
+        env:
+          KEY: ${{ secrets.T2LINK_SIGNING_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::error::secret T2LINK_SIGNING_KEY is missing (gh secret set T2LINK_SIGNING_KEY < private/firmware/t2link_signing_key.pem)"; exit 1; fi
+          mkdir -p private/firmware
+          printf '%s\n' "$KEY" > private/firmware/t2link_signing_key.pem
+
+      - name: Build the firmware, package the flasher and the display
+        run: python3 tools/web_flasher.py
+
+      - name: The firmware is signed with the project key
+        run: |
+          PYTHONPATH=~/.platformio/packages/tool-esptoolpy python3 -m espsecure verify-signature --version 2 \
+            --keyfile Gen4_Batrium_T2LINK/signing/t2link_signing_key.pub.pem web-flasher/firmware/firmware.bin
+          rm -f private/firmware/t2link_signing_key.pem
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web-flasher
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

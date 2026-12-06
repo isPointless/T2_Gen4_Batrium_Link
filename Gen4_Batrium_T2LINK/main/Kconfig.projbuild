@@ -1,0 +1,42 @@
+menu "Gen4 link"
+
+    choice GEN4_BOARD
+        prompt "Board"
+        default GEN4_BOARD_T2CAN
+        help
+            Sets the TWAI pins. Everything else (bit rate, nodes, signals, sleep)
+            is configured at run time and stored in flash.
+
+        config GEN4_BOARD_T2CAN
+            bool "LilyGO T-2Can (TWAI: TX GPIO7, RX GPIO6)"
+            help
+                The on-chip TWAI controller on the T-2Can's "CAN B" connector.
+                The SPI controller on "CAN A" (MCP2515 or MCP2518FD, see spican.c)
+                is read by the battery task (bms.c).
+
+        config GEN4_BOARD_CUSTOM
+            bool "Other ESP32-S3 board"
+    endchoice
+
+    config GEN4_BOARD_NAME
+        string
+        default "LilyGO T-2Can" if GEN4_BOARD_T2CAN
+        default "ESP32-S3"
+
+    config GEN4_CAN_TX_GPIO
+        int "CAN TX GPIO (to transceiver TXD)" if GEN4_BOARD_CUSTOM
+        default 7 if GEN4_BOARD_T2CAN
+        default 4
+        range 0 21
+        help
+            Must be an RTC GPIO (0..21) so it can be held recessive in deep sleep.
+
+    config GEN4_CAN_RX_GPIO
+        int "CAN RX GPIO (from transceiver RXD)" if GEN4_BOARD_CUSTOM
+        default 6 if GEN4_BOARD_T2CAN
+        default 5
+        range 0 21
+        help
+            Must be an RTC GPIO (0..21): it wakes the chip from deep sleep.
+
+endmenu

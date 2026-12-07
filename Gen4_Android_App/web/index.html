@@ -15,7 +15,7 @@
   <div id="chip" class="chip" hidden></div>
   <div id="link"><span id="link-dot"></span><span id="link-text">Starting…</span></div>
   <div id="gps-ind" hidden title="GPS"></div>
-  <button id="btn-saver" class="hbtn" aria-label="Battery saver" title="Battery saver: GPS off, the screen dims after 30 s">ECO</button>
+  <button id="btn-saver" class="hbtn app-only" aria-label="Battery saver" title="Battery saver: GPS off, the screen dims after 30 s">ECO</button>
   <div id="tab-bat" hidden title="Tablet battery"><span class="cell"><span class="lvl"></span></span><span class="pct"></span></div>
   <div id="clock"></div>
   <button id="btn-map" class="hbtn" hidden aria-label="Map">MAP</button>
@@ -246,6 +246,14 @@
   </div>
 </div>
 
+<script>
+/* any error before the page is running: shown in the header (else it would say "Starting…" forever) */
+(function () {
+  function show(msg) { var t = document.getElementById('link-text'); if (t) t.textContent = 'Error: ' + msg; }
+  window.addEventListener('error', function (e) { show(e.message + ' (' + String(e.filename || '').split('/').pop() + ':' + e.lineno + ')'); });
+  window.addEventListener('unhandledrejection', function (e) { show(String(e.reason && e.reason.message || e.reason)); });
+})();
+</script>
 <script src="site.js"></script>
 <script src="gen4link.js"></script>
 <script src="faults.js"></script>

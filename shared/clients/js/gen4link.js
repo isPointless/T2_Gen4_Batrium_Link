@@ -504,7 +504,7 @@ export class Gen4Link {
         this.bms = null;
     }
 
-    on(name, fn) { (this.handlers[name] ||= []).push(fn); return () => this.off(name, fn); }
+    on(name, fn) { (this.handlers[name] = this.handlers[name] || []).push(fn); return () => this.off(name, fn); }
     off(name, fn) { this.handlers[name] = (this.handlers[name] || []).filter((f) => f !== fn); }
     emit(name, ...args) {
         for (const fn of this.handlers[name] || []) {

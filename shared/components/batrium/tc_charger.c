@@ -46,3 +46,46 @@ bool tc_charging(const tc_charger_t *c, uint32_t now_ms, uint32_t max_age_ms)
 {
     return tc_status_alive(c, now_ms, max_age_ms) && !(c->status & 0x1Fu) && c->out_a > 0.2f;
 }
+
+/* 0.1 units, clamped to what fits */
+static uint16_t tenths(float x, uint16_t max)
+{
+    if (!(x > 0.0f)) return 0;
+    float t = x * 10.0f + 0.5f;
+    return t >= (float)max ? max : (uint16_t)t;
+}
+
+static void frame(can_frame_t *f, uint32_t id)
+{
+    memset(f, 0, sizeof(*f));
+    f->id = id;
+    f->ext = true;
+    f->dlc = 8;
+}
+
+void tc_encode_command(can_frame_t *f, float max_v, float max_a, uint8_t control)
+{
+    frame(f, TC_ID_COMMAND);
+    uint16_t v = tenths(max_v, 0xFFFF), a = tenths(max_a, 0xFFFF);
+    f->data[0] = (uint8_t)(v >> 8); f->data[1] = (uint8_t)v;
+    f->data[2] = (uint8_t)(a >> 8); f->data[3] = (uint8_t)a;
+    f->data[4] = control ? 1 : 0;
+}
+
+void tc_encode_status(can_frame_t *f, float out_v, float out_a, uint8_t status)
+{
+    frame(f, TC_ID_STATUS);
+    uint16_t v = tenths(out_v, 0xFFFF);
+    uint16_t a = out_a < 0.0f ? (uint16_t)(0x8000u | tenths(-out_a, 0x7FFF)) : tenths(out_a, 0x7FFF);
+    f->data[0] = (uint8_t)(v >> 8); f->data[1] = (uint8_t)v;
+    f->data[2] = (uint8_t)(a >> 8); f->data[3] = (uint8_t)a;
+    f->data[4] = status;
+}
+
+static bool exact(const can_frame_t *f, uint32_t id)
+{
+    return f && f->ext && !f->rtr && f->dlc == 8 && f->id == id;
+}
+
+bool tc_tx_ok_battery_bus(const can_frame_t *f) { return exact(f, TC_ID_STATUS); }
+bool tc_tx_ok_charger_bus(const can_frame_t *f) { return exact(f, TC_ID_COMMAND); }

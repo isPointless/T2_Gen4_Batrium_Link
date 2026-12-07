@@ -125,9 +125,15 @@ typedef struct {
     uint8_t  seen_n, seen_next;
     bool     cand;
     uint32_t t_cand_ms;
+    uint32_t t_pref_ms;         /* when BAT_BASE_PREFERRED first matched (0 = not) */
 } batrium_t;
 
 #define BAT_DETECT_SETTLE_MS 500u
+/* The base address tried first (the boat's WatchMon: base, remote and group address 10):
+ * taken once its pattern has held for BAT_PREF_SETTLE_MS (one 100 ms cycle and a bit),
+ * and preferred when several bases would match. */
+#define BAT_BASE_PREFERRED   0x0000000Au
+#define BAT_PREF_SETTLE_MS   150u
 
 /* base = 0: detect the protocol (and the Native 2.0 base address).
  * base != 0: Native 2.0 at that base address only. */

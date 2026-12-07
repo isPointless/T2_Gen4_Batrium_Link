@@ -65,7 +65,15 @@ console command or Bluetooth request can change it:
   (upload), aborts, and expedited writes to the two objects above. So it never sends NMT
   (start / stop / reset), SYNC, TIME, EMCY, PDOs or heartbeats, whatever code produced the
   frame.
-- **Battery bus:** the T2 has no function to send anything there.
+- **Battery bus and the charger:** the T2 sends nothing for the charger unless it is set
+  to be on CAN B (setting `chgbus 1`, below). Then exactly one frame per bus, each checked
+  where it is sent (`tc_tx_ok_*` in `tc_charger.c`), whatever code built it:
+  - CAN B: only the TC charger's command, 0x1806E5F4 (extended identifier). It goes
+    through its own send function, not through the controllers' check above, which is not
+    widened: SDO requests stay the only frames the controllers can get from the T2. The
+    Gen4s use 11-bit identifiers only and don't act on 29-bit frames.
+  - CAN A: only a charger status, 0x18FF50E5 (the charger's own, passed on, or the
+    made-up one), for the Batrium.
 - **Bluetooth:** the protocol has no request that reads or writes a controller's objects
   directly; an app only chooses which known values are polled, at most every 200 ms.
 - **Console:** the bench commands `write`, `login`, `logout` and `sdo setup` are gone. The
@@ -186,6 +194,46 @@ The app adds nodes 2 and 3 the first time it connects. On the console: `node add
   - both every second.
 - **Console:** `bms` shows everything. Once a second it prints `B,...` (battery) and
   `T,...` (charger) lines.
+
+### Charger control (charger on CAN B)
+
+For a Batrium whose charge contactor hangs on its expansion relay "remote charger
+running": that relay only closes once a charger reports a current, and the charger can't
+deliver one while the contactor is open. With the TC charger moved to CAN B (the thrusters'
+bus, 250 kbit/s) and the Batrium in Native 2.0 on CAN A, the T2 link sits between them
+(`chgbus 1`; app: Advanced → Charger control):
+
+- **When to charge:** while the Batrium's charge control flags byte (Native 2.0 +7, byte 1)
+  has one of the values in `chgon` (default values 0 and 2, as the boat's WatchMon shows
+  while charging is on; Battery → Status shows the byte raw), and its data is fresh.
+- **The command** (CAN B, every second, at once on a change): the Batrium's own TC command
+  if it sends one on CAN A (then the Batrium is in control, the T2 link only stops it
+  early); otherwise `chgv` / `chga`. Stop (control 1) whenever charging isn't allowed or
+  the Batrium is silent. The charger itself stops after 5 s without a command.
+- **Low current:** from the highest cell `chglowmv` on, at most `chglowa` until charging
+  stops, so the contactor doesn't open on full current (the Batrium switches its relay at
+  the cutoff rather than ramping down).
+- **To the Batrium** (CAN A): the charger's status as it arrives, so it sees the real
+  current. With `spoof 1`, while its flags say charging is on and the charger doesn't charge
+  yet: a made-up status every second (`spoofv`, empty = the shunt's voltage; `spoofa`), so
+  the relay closes. At most a minute, then a minute's pause. Never while charging is off.
+- **Sleep:** the charger's messages on CAN B wake the T2 link, so there are no charger-check
+  wake-ups (`chgcheck` is not used), and it stays awake while the charger talks.
+- **Console:** `bms` shows the control state; a `C,...` line on every change.
+- With the charger on CAN A (`chgbus 0`, the default) the T2 link only listens, as before.
+- **Spoof test** (app: Advanced → Charger control → Test 30 s; console `chgtest [s]`): with no
+  charger connected, the made-up status goes to the Batrium for 30 s (at most 60): does it
+  close its relay? It only does when charging is allowed, so the T2 link doesn't check that.
+  Works with the charger on either bus, and for the **fallback set-up**: the Batrium kept in its
+  Elcon (TC) profile at 250 kbit/s on CAN A, spoofed to close the contactor (then there is no
+  Native 2.0 battery data; the WatchMon's WiFi protocol would be the way to more, later). The
+  voltage then comes from the Batrium's own charger command. Its Remote scaling must be 10 for
+  voltage and current (Batrium wiki, TC/Elcon charger): the TC protocol is 0.1 V and 0.1 A per
+  bit, and the T2 link reads and writes those frames so. The app shows the Batrium's bytes
+  or its charger command meanwhile. Refused, and ended, while a charger is heard (that is the
+  real case: the spoof setting handles it with the charger on CAN B).
+- **Charger commands** go out only while the charger is heard on CAN B (it reports every second
+  once powered): nothing is repeated into an empty bus.
 
 ### Sleep and wake-up
 
@@ -322,6 +370,11 @@ Lines start with one letter, then the T2's time in ms:
 | `bmswake` | 120 | awake s after a battery-bus wake-up (0 = it can't wake it) |
 | `chgcheck` / `chglisten` | 5 / 5 | charger check: every … min, listen … s (0 = never) |
 | `bootdelay` | 10 | listen only for … s after a start |
+| `chgbus` | 0 | the charger's bus: 0 = CAN A (listen only), 1 = CAN B (the T2 commands it) |
+| `chgv` / `chga` | 0 / 0 | charge voltage / current, 0.1 V / 0.1 A (0 = not set) |
+| `chglowmv` / `chglowa` | 0 / 0 | low current from this highest cell (mV) / that current (0.1 A); 0 = off |
+| `spoof` / `spoofv` / `spoofa` | 0 / 0 / 10 | made-up charger status for the Batrium; voltage (0 = shunt) / current, 0.1 units |
+| `chgon` | 5 | charge flag values meaning "on", bit n = value n (5 = 0 and 2) |
 | `blepin` | 654321 | Bluetooth PIN, 6 digits, always required (`ble pin <digits>`; restarts and forgets all pairings) |
 
 All of these can be changed in the app too (Basic and Advanced tabs), with Save and a
@@ -493,7 +546,8 @@ its cards or tap **BOAT** to go back.
   another region). Water, waterways and their names, bridges (in amber), roads,
   buildings, places. Style and fonts are in the app (`assets/map`).
 - **Route planner:** tap **Route**: the cards make way for the pin list. Every tap on the map
-  adds a numbered pin; per pin: coordinates and leg distance, ↑ ↓ to reorder, × to remove.
+  adds a numbered pin; per pin: coordinates and leg distance, ↑ ↓ to reorder, × to remove. A pin goes on the nearest waterway (the
+  point the route uses), not on the exact spot tapped.
   The list (pins, routes, summary) scrolls; **Start**, **Clear** and **Close** stay at the
   bottom right.
   The route runs from the boat (without a GPS fix: from pin 1) through all pins in order.
@@ -517,6 +571,11 @@ its cards or tap **BOAT** to go back.
   the live water level: higher water means less room. FIS's other height
   (HeightClosed) is 0.40 m off from it either way and is only shown. Checked against the
   Amsterdam-Rijnkanaal's 9.10 m and the Berta de Vriesbrug (FIS 1.06 m, measured 0.98 m).
+- **Opening bridges** (Rijkswaterstaat FIS, where it has them): operated remotely or locally,
+  phone number, VHF channel, the managing authority (name, phone), today's operating hours
+  (each window with how: on request, request in advance, self-service, no service, … and its
+  note, e.g. rush-hour closures), whether it is operated now and from when next, and the notes.
+  FIS codes without a plain translation are shown as the code.
 - **Tap the map** (outside the planner): a bridge within 25 m shows its name, number,
   each opening (fixed or opens, clearance, width), the source and the reference level, and
   whether your boat fits; you can **enter your own clearance** for its fixed passage (kept
@@ -524,9 +583,16 @@ its cards or tap **BOAT** to go back.
   bridge). On a bridge that only has an opening part in the data (e.g. the Venserbrug),
   your clearance adds the fixed passage beside it. Otherwise the
   waterway there: length, class, speed limit, width, depth, height and draft limits,
-  one-way, bridges; the map zooms to the whole waterway. **Close** returns the cards.
+  one-way, bridges; the map zooms to that waterway (the connected stretches of that name, not
+  every waterway of the same name elsewhere), shown as a yellow band on the map; a bridge gets a
+  yellow ring. Its bridge count counts bridges, not their map points. **Close** returns the cards.
 - **Speed limit:** where the waterway has one (OpenStreetMap `maxspeed`), a Dutch speed sign
   (red ring) next to the speed over ground: on the map and on the cards.
+  Where OpenStreetMap has none, local rules from `tools/speed_rules.json` fill in (the map
+  build, per stretch inside the municipal boundary): in **Amsterdam** 6 km/h, and 7.5 km/h on
+  the Amstel, the Kostverlorenvaart and the Schinkel; not on the big fairways (CEMT class IV and
+  up: the IJ, the port, the canals of the state), which have their own rules. The waterway panel
+  shows such a speed as "(Amsterdam rule; not in the map data)".
 - **Your boat's dimensions** (settings → Maps & navigation: draft, beam, air draft, and a
   **margin under bridges**, default 10 cm, on top of the air draft): the planner checks
   them against the bridges' openings and the depth, width and height limits the waterway
@@ -670,6 +736,9 @@ controller's fault list.
   loading.
 - **Next to the dot:** what the link is doing, e.g. "T2 link asleep (thrusters' CAN bus
   quiet)".
+- **ECO (battery saver):** tap to switch on (lit green, kept). The GPS goes off (it stays on
+  while a route is being navigated) and the screen dims after 30 s without a touch; the next
+  touch, anywhere (also on the map), only brightens it again. Screen sleep goes on as set.
 - **Screen sleep** (Basic tab, default 3 min): without a touch for that long, while the boat
   is idle (thrusters off, not charging, no route), the screen goes black at the lowest
   brightness and the app lets go of the T2 link, so that the T2 can sleep too. Every 90 s

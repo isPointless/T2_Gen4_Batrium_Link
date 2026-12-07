@@ -1,6 +1,5 @@
 /*
- * spican.c -- the T-2Can's SPI CAN controller (connector CAN A), receive side.
- * See spican.h.
+ * spican.c -- the T-2Can's SPI CAN controller (connector CAN A). See spican.h.
  *
  * Two board revisions exist:
  *   T-2Can      MCP2515,   16 MHz crystal, RST on GPIO9
@@ -11,7 +10,9 @@
  * MCP2515: register map and instructions from the Microchip MCP2515 datasheet; bit
  * timings (16 MHz) as in the arduino-mcp2515 library LilyGO ships.
  * MCP251xFD: register map from the MCP2517FD/MCP2518FD datasheets. Classic CAN 2.0 only,
- * one receive FIFO (FIFO1, 32 x 8-byte messages), one filter that accepts everything.
+ * one receive FIFO (FIFO1, 32 x 8-byte messages), one filter that accepts everything,
+ * and the transmit queue (TXQ, 4 messages, 3 attempts each). MCP2515: transmit buffer 0,
+ * one-shot mode.
  */
 #include "spican.h"
 
@@ -35,7 +36,7 @@ static const char *TAG = "spican";
 static spi_device_handle_t s_dev;
 static SemaphoreHandle_t   s_irq;
 static SemaphoreHandle_t   s_spi_lock;      /* the battery task and the console both use the chip */
-static volatile uint32_t   s_overflows;
+static volatile uint32_t   s_overflows, s_sent;
 static bool                s_spi_ok;
 static spican_chip_t       s_chip = SPICAN_NONE;
 
@@ -113,6 +114,9 @@ static bool wait_int(uint32_t timeout_ms)
 #define R_CANINTF  0x2C
 #define R_EFLG     0x2D
 #define R_RXB0CTRL 0x60
+#define R_TXB0CTRL 0x30
+#define I_LOADTX0  0x40      /* LOAD TX BUFFER, from TXB0SIDH */
+#define I_RTS0     0x81      /* REQUEST TO SEND, buffer 0 */
 #define R_RXB1CTRL 0x70
 #define MODE_NORMAL 0x00
 #define MODE_SLEEP  0x20
@@ -163,7 +167,31 @@ static esp_err_t m15_start(uint32_t kbit)
     m15_wr(R_CANINTE, 0x03);                        /* RX0IE | RX1IE */
     m15_wr(R_CANINTF, 0x00);
     if (!m15_mode(MODE_NORMAL)) { ESP_LOGE(TAG, "MCP2515: can't enter normal mode"); return ESP_FAIL; }
+    m15_bitmod(R_CANCTRL, 0x08, 0x08);              /* one-shot: no endless retransmissions */
     return ESP_OK;
+}
+
+static int m15_send(const can_frame_t *f)
+{
+    if (m15_rd(R_TXB0CTRL) & 0x08) return CAN_IF_BUSY;      /* TXREQ: the last one is still going */
+    uint8_t b[14] = { I_LOADTX0 };
+    uint8_t dlc = f->dlc > 8 ? 8 : f->dlc;
+    if (f->ext) {
+        uint32_t sid = (f->id >> 18) & 0x7FF, eid = f->id & 0x3FFFF;
+        b[1] = (uint8_t)(sid >> 3);
+        b[2] = (uint8_t)(((sid & 7) << 5) | 0x08 | ((eid >> 16) & 3));     /* EXIDE */
+        b[3] = (uint8_t)(eid >> 8);
+        b[4] = (uint8_t)eid;
+    } else {
+        b[1] = (uint8_t)(f->id >> 3);
+        b[2] = (uint8_t)((f->id & 7) << 5);
+    }
+    b[5] = (uint8_t)(dlc | (f->rtr ? 0x40 : 0));
+    memcpy(&b[6], f->data, dlc);
+    xfer(b, NULL, 6 + dlc);
+    uint8_t rts = I_RTS0;
+    xfer(&rts, NULL, 1);
+    return CAN_IF_OK;
 }
 
 static void m15_parse(const uint8_t *b, can_frame_t *f)
@@ -209,6 +237,7 @@ static bool m15_poll(can_frame_t *f)
 #define FD_C1NBTCFG   0x004
 #define FD_C1INT      0x01C
 #define FD_C1TREC     0x034
+#define FD_TXQ        0         /* the transmit queue sits where FIFO 0 would be */
 #define FD_OSC        0xE00
 #define FD_FIFOCON(m) (0x050 + 12 * (m))
 #define FD_FIFOSTA(m) (0x054 + 12 * (m))
@@ -299,7 +328,9 @@ static esp_err_t fd_start(uint32_t kbit)
     }
     if (!fd_present() && !fd_mode(FD_MODE_CONFIG)) return ESP_ERR_NOT_FOUND;
 
-    fd_wr8(FD_C1CON + 2, 0x00);                     /* no TX queue, no TX event FIFO */
+    fd_wr8(FD_C1CON + 2, 0x10);                     /* TXQEN: the transmit queue; no TX event FIFO */
+    /* TXQ: 4 messages, 8-byte payload, 3 attempts (TXAT 01), no interrupts */
+    fd_wr32(FD_FIFOCON(FD_TXQ), (3u << 24) | (1u << 21));
     fd_wr32(FD_C1NBTCFG, (brp << 24) | (tseg1 << 16) | (tseg2 << 8) | sjw);
     /* FIFO1: receive, 32 messages, 8-byte payload, no time stamp; interrupt when not
      * empty and on overflow */
@@ -341,6 +372,23 @@ static bool fd_poll(can_frame_t *f)
     f->dlc = (r1 & 0x0F) > 8 ? 8 : (r1 & 0x0F);
     if (!f->rtr) memcpy(f->data, &m[8], f->dlc);
     return true;
+}
+
+static int fd_send(const can_frame_t *f)
+{
+    uint8_t sta;
+    fd_read(FD_FIFOSTA(FD_TXQ), &sta, 1);
+    if (!(sta & 0x01)) return CAN_IF_BUSY;          /* TXQNIF: not full */
+    uint32_t ua = fd_rd32(FD_FIFOUA(FD_TXQ)) & 0xFFF;
+    uint8_t dlc = f->dlc > 8 ? 8 : f->dlc;
+    uint32_t t0 = f->ext ? (((f->id >> 18) & 0x7FF) | ((f->id & 0x3FFFF) << 11)) : (f->id & 0x7FF);
+    uint32_t t1 = dlc | (f->ext ? 0x10u : 0) | (f->rtr ? 0x20u : 0);
+    uint8_t m[16] = { (uint8_t)t0, (uint8_t)(t0 >> 8), (uint8_t)(t0 >> 16), (uint8_t)(t0 >> 24),
+                      (uint8_t)t1, (uint8_t)(t1 >> 8), (uint8_t)(t1 >> 16), (uint8_t)(t1 >> 24) };
+    memcpy(&m[8], f->data, dlc);
+    fd_write((uint16_t)(FD_RAM + ua), m, sizeof(m));
+    fd_wr8(FD_FIFOCON(FD_TXQ) + 1, 0x03);           /* UINC | TXREQ */
+    return CAN_IF_OK;
 }
 
 /* ================================================================== API */
@@ -386,6 +434,15 @@ bool spican_sleep(bool wake)
     }
     return false;
 }
+
+int spican_send(const can_frame_t *f)
+{
+    int r = s_chip == SPICAN_MCP251XFD ? fd_send(f) : s_chip == SPICAN_MCP2515 ? m15_send(f) : CAN_IF_ERROR;
+    if (r == CAN_IF_OK) s_sent++;
+    return r;
+}
+
+uint32_t spican_sent(void) { return s_sent; }
 
 uint32_t spican_overflows(void) { return s_overflows; }
 

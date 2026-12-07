@@ -9,6 +9,11 @@ Source: https://www.vaarweginformatie.nl/wfswms/dataservice/1.4 (the current
 "geogeneration", then /bridge and /opening in pages). Covers the national and provincial
 fairways and some municipal ones (several thousand openings).
 
+Also per bridge, for the app's bridge panel: its phone number, VHF channels (radio call-in
+points), whether it is operated remotely, FIS's note, the managing authority (name, phone)
+and its operating times (periods of the year, per weekday the hours and how: on request,
+self-service, no service, ...).
+
 Clearance: FIS has two heights per opening. ClearanceHeightClosed is the clearance above
 the waterway's reference level (KP = the normal canal level; Amsterdam NAP -0.40 m):
 on the Amsterdam-Rijnkanaal it gives the canal's 9.10 m, for the Berta de Vriesbrug
@@ -50,6 +55,26 @@ def pages(gen, kind):
     return out
 
 
+# operating times, compact: [note, [[start MMDD, end MMDD, [[days, from min, to min, how, note], ...]], ...]]
+# days: bit 0 Monday .. bit 6 Sunday, bit 7 holidays; minutes of the day (local time); how:
+# FIS's recommendation code ("" = operated; GEEN no service, VERZ on request, ZELF self-service, ...)
+DAYS = ["IsMonday", "IsTuesday", "IsWednesday", "IsThursday", "IsFriday", "IsSaturday", "IsSunday", "IsHoliday"]
+DAY0 = 946681200000                     # FIS's times are on 1 Jan 2000, 00:00 CET
+
+
+def times(t):
+    periods = []
+    for p in t.get("OperatingPeriods") or []:
+        rules = []
+        for r in p.get("OperatingRules") or []:
+            days = sum(1 << k for k, d in enumerate(DAYS) if r.get(d))
+            a = round((r["From"] - DAY0) / 60000) if r.get("From") is not None else 0
+            b = round((r["To"] - DAY0) / 60000) if r.get("To") is not None else 1440
+            rules.append([days, a, b, r.get("Recommendation") or "", (r.get("Note") or "").strip()])
+        periods.append([p.get("Start") or "0101", p.get("End") or "1231", rules])
+    return [(t.get("Note") or "").strip(), periods]
+
+
 def num(v):
     return round(float(v), 2) if v is not None else None
 
@@ -59,6 +84,13 @@ def main(argv):
         sys.exit(__doc__)
     gen = get(f"{BASE}/geogeneration")["GeoGeneration"]
     bridges = {b["Id"]: b for b in pages(gen, "bridge")}
+    admins = {a["Id"]: a for a in pages(gen, "administration")}
+    vhf = {}
+    for r in pages(gen, "radiocallinpoint"):
+        if r.get("ParentGeoType") == "bridge" and r.get("VhfChannels"):
+            vhf.setdefault(r["ParentId"], [])
+            vhf[r["ParentId"]] += [c for c in r["VhfChannels"] if c not in vhf[r["ParentId"]]]
+    optimes = {str(t["Id"]): times(t) for t in pages(gen, "operatingtimes")}
     out = []
     for o in pages(gen, "opening"):
         m = re.search(r"POINT\s*\(([-\d.]+) ([-\d.]+)\)", o.get("Geometry") or "")
@@ -79,7 +111,17 @@ def main(argv):
             "width": num(o.get("Width")),
             "reference": "" if ref == "UNSPECIFIED" else ref,
         })
-    json.dump({"source": "Rijkswaterstaat FIS", "geogeneration": gen, "openings": out}, open(argv[0], "w"))
+    info = {}
+    for bid in set(o["bridge"] for o in out):
+        br = bridges.get(bid) or {}
+        ad = admins.get(br.get("AdministrationId")) or {}
+        t = str(br["OperatingTimesId"]) if br.get("OperatingTimesId") is not None else None
+        i = [br.get("PhoneNumber") or "", vhf.get(bid, []), 1 if br.get("IsRemoteControlled") else 0, (br.get("Note") or "").strip(),
+             t if t in optimes else None, ad.get("Name") or "", ad.get("PhoneNumber") or ""]
+        if any(i):
+            info[str(bid)] = i
+    json.dump({"source": "Rijkswaterstaat FIS", "geogeneration": gen, "openings": out, "bridgeinfo": info,
+               "optimes": optimes}, open(argv[0], "w"))
     print(f"FIS: {len(out)} openings of {len(set(o['bridge'] for o in out))} bridges "
           f"({sum(1 for o in out if o['clearance'] is not None)} with a clearance) -> {argv[0]}")
 

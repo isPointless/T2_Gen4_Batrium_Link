@@ -10,7 +10,8 @@ function render() {
     const lt = linkText();
     if ($('#link-text').textContent !== lt) $('#link-text').textContent = lt;
     const g = gpsSpeed(), gi = $('#gps-ind');
-    gi.hidden = !cfg.gps;
+    gi.hidden = !cfg.gps || (cfg.saver && !nav);
+    $('#btn-saver').classList.toggle('on', !!cfg.saver);
     const q = gpsQuality();
     const gt = 'GPS' + (gps.used !== null && g && g.fresh ? ' \u00B7 ' + gps.used + ' sat' : '');
     if (gi.textContent !== gt) gi.textContent = gt;
@@ -43,7 +44,38 @@ function renderTabBat() {
  * looks whether the T2 link is up with something going on (thrusters on, charging):
  * then the screen wakes. A touch wakes it at once. */
 let lastTouch = Date.now(), asleep = false, probeT = null;
-['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => { lastTouch = Date.now(); if (asleep) wake(); }, true));
+['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, (e) => {
+    lastTouch = Date.now();
+    if (asleep) wake();
+    else if (dimmed) { undim(); swallowClick = true; e.preventDefault(); e.stopPropagation(); }   /* this touch only revives */
+}, true));
+document.addEventListener('click', (e) => { if (swallowClick) { swallowClick = false; e.preventDefault(); e.stopPropagation(); } }, true);
+
+/* ---- battery saver (ECO in the header, kept): GPS off (except while navigating) and the
+ * screen dims after SAVER_DIM_MS without a touch; the next touch only brightens it again
+ * (on the map the native map hands that touch over: MAP.onWake). Screen sleep goes on as set. */
+const SAVER_DIM_MS = 30000;
+let dimmed = false, swallowClick = false;
+function setSaver(on) {
+    cfg.saver = on;
+    saveCfg();
+    if (on && !nav) gpsStop(); else gpsStart();
+    if (!on && dimmed) undim();
+    toast(on ? 'Battery saver on: GPS off' + (nav ? ' after the route' : '') + ', the screen dims after 30 s' : 'Battery saver off');
+    render();
+}
+function dimCheck() {
+    if (!cfg.saver || asleep || dimmed || !IN_APP || Date.now() - lastTouch < SAVER_DIM_MS) return;
+    dimmed = true;
+    if (window.Device) Device.setBrightness(0.05);
+    if (HAS_MAP && BoatMap.setDimmed) BoatMap.setDimmed(true);
+}
+function undim() {
+    dimmed = false;
+    lastTouch = Date.now();
+    applyBrightness();
+    if (HAS_MAP && BoatMap.setDimmed) BoatMap.setDimmed(false);
+}
 function boatBusy() {
     if (linkState !== 'up') return false;
     if (nav) return true;
@@ -79,13 +111,15 @@ function wake() {
     lastTouch = Date.now();
     clearInterval(probeT);
     $('#sleep').hidden = true;
+    dimmed = false;
+    if (HAS_MAP && BoatMap.setDimmed) BoatMap.setDimmed(false);
     applyBrightness();
     gpsStart();
     if (!link && cfg.t2addr) startLink();
 }
 
 function tick() {
-    if ((tick.n = (tick.n || 0) + 1) % 7 === 0) { effTick(); if (screen !== 'map') navTick(); sleepCheck(); limitTick(); renderSigns(); }
+    if ((tick.n = (tick.n || 0) + 1) % 7 === 0) { effTick(); if (screen !== 'map') navTick(); sleepCheck(); dimCheck(); limitTick(); renderSigns(); }
     if (asleep) return;
     const d = new Date();
     $('#clock').textContent = d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0');
@@ -110,12 +144,14 @@ bindNavSettings();
 bindUpdates();
 bindKiosk();
 $('#btn-back').onclick = () => window.App.back();
+$('#btn-saver').onclick = () => setSaver(!cfg.saver);
 $('#btn-map').onclick = () => show(screen === 'map' ? 'home' : 'map');
 $$('.mapbtns [data-z]').forEach((b) => b.onclick = () => BoatMap.zoom(+b.dataset.z));
 $('#map-follow').onclick = mapBtnClick;
 $('#map-route').onclick = () => {
     planner = !planner;                               /* a running navigation goes on meanwhile */
     info = null;
+    highlight(null);
     renderInfo();
     renderPlanner();
     if (planner) { loadWaterNet().catch(() => {}); computePlan(); }
@@ -159,7 +195,8 @@ function demo() {
     const node = (id) => ({ id, alive: true, online: true, configured: true, gen4: true, idState: 2, nmt: 5,
         sw: '0705.0015', product: 0x07055023, revision: 0x1002D });
     const ids = nodeCards().map((c) => c.id);
-    link = { info: { fw: 't2link demo', holding: false }, settings: { sleep: 1, sleepidle: 60, bootdelay: 10, bmskbit: 500, can: 250, chgcheck: 5, chglisten: 5, sleepconn: 0, blepin: 654321, pdo: 1, quiet: 1 },
+    link = { info: { fw: 't2link demo', holding: false }, settings: { sleep: 1, sleepidle: 60, bootdelay: 10, bmskbit: 500, can: 250, chgcheck: 5, chglisten: 5, sleepconn: 0, blepin: 654321, pdo: 1, quiet: 1,
+        chgbus: 1, chgv: 576, chga: 250, chglowa: 30, chglowmv: 3500, spoof: 1, spoofv: 0, spoofa: 10, chgon: 5 },
         nodes: new Map(ids.map((id) => [id, node(id)])), faults: new Map(ids.map((id, k) => [id, k === 0 ? [0x45C3] : []])), values: new Map(), bms: null };
     linkState = 'up';
     cfg.t2name = 'Gen4Link-DEMO';
@@ -179,9 +216,10 @@ function demo() {
         window.GPS.onFix(JSON.stringify({ lat: 52.37, lon: 4.9, speed: 1.9 + 0.1 * Math.sin(t / 5), course: 80, acc: 4 }));
         link.bms = { present: true, have: 0xFF, have2: 0xFF, voltage: 51.3, current: -79.5, power: -4078, soc: 76.4, soh: 97,
             remainingAh: 213, nominalAh: 280, cellMinMv: 3195, cellMaxMv: 3214, cellAvgMv: 3205, cellMinNo: 7, cellMaxNo: 12,
-            tempMin: 18, tempMax: 24, tempAvg: 21, tempMinNo: 3, tempMaxNo: 9, bypass: 0, ctrl: [1, 1, 1, 0, 0, 0],
+            tempMin: 18, tempMax: 24, tempAvg: 21, tempMinNo: 3, tempMaxNo: 9, bypass: 0, ctrl: [1, charging ? 2 : 1, 1, 0, 0, 0],
             proto: 2, base: 0x1000, flags: 3, hwVersion: 0x102, fwVersion: 0x207, serial: 123456, ageMs: 40,
             chgFlags: charging ? 3 : 0, chgStatus: 0, chgV: 54.6, chgA: 38.5, chgMaxV: 56.0, chgMaxA: 40.0, chgControl: 0,
+            ctlFlags: charging ? 0x07 : 0x01, ctlWhy: charging ? 0 : 2, ctlChargeFlags: charging ? 2 : 1, ctlV: charging ? 57.6 : 0, ctlA: charging ? 25 : 0,
             minToEmpty: 162, minToFull: 0 };
         if (charging) { link.bms.current = 38.5; link.values.clear();
             Object.assign(link.bms, { vicFlags: 1, vicState: 5, vicError: 0, vicV: 13.62, vicA: 4.2, vicTemp: 24 }); }

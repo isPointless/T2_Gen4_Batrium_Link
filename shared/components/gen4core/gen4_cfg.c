@@ -26,6 +26,8 @@ void gen4_cfg_defaults(gen4_cfg_t *c)
     c->chg_check_min = 5;
     c->chg_listen_s = 5;
     c->sleep_conn = false;
+    c->chg_spoof_a_da = 10;
+    c->chg_on_values = 0x05;          /* values 0 and 2 */
     c->probe_ms = GEN4_PROBE_DEFAULT;
     c->ident_tries = GEN4_IDENT_TRIES_DEFAULT;
     c->max_fails = MONITOR_MAX_FAILS_DEFAULT;
@@ -76,6 +78,8 @@ size_t gen4_cfg_to_text(const gen4_cfg_t *c, char *buf, size_t cap)
             PUT("victron %s\n", hx);
         }
     }
+    PUT("chgctl %u %u %u %u %u %u %u %u %u\n", c->chg_bus, c->chg_v_dv, c->chg_a_da, c->chg_low_a_da, c->chg_low_mv,
+        c->chg_spoof ? 1u : 0u, c->chg_spoof_v_dv, c->chg_spoof_a_da, c->chg_on_values);
     PUT("blepin %06ld\n", (long)c->ble_passkey);
     PUT("probe %lu\n", (unsigned long)c->probe_ms);
     PUT("ident %lu\n", (unsigned long)c->ident_tries);
@@ -105,9 +109,9 @@ static bool parse_u(const char *s, uint32_t *v)
 
 static bool parse_line(gen4_cfg_t *c, char *line)
 {
-    char *tok[5];
+    char *tok[12];
     int nt = 0;
-    for (char *p = strtok(line, " \t\r"); p && nt < 5; p = strtok(NULL, " \t\r")) tok[nt++] = p;
+    for (char *p = strtok(line, " \t\r"); p && nt < 12; p = strtok(NULL, " \t\r")) tok[nt++] = p;
     if (nt == 0 || tok[0][0] == '#') return true;                 /* empty line, comment */
 
     uint32_t a = 0, b = 0;
@@ -148,6 +152,16 @@ static bool parse_line(gen4_cfg_t *c, char *line)
     if (strcmp(tok[0], "bmswake") == 0 && nt == 3 && parse_u(tok[1], &a) && parse_u(tok[2], &b) &&
         a <= 3600 && b <= 1440) {
         c->bms_wake_s = a; c->chg_check_min = b; return true;
+    }
+    if (strcmp(tok[0], "chgctl") == 0 && nt == 10) {
+        uint32_t v[9];
+        for (int i = 0; i < 9; i++) if (!parse_u(tok[i + 1], &v[i])) return false;
+        if (v[0] > 1 || v[1] > 10000 || v[2] > 3000 || v[3] > 3000 || v[4] > 5000 || v[5] > 1 || v[6] > 10000 ||
+            v[7] > 3000 || v[8] > 255) return false;
+        c->chg_bus = (uint8_t)v[0]; c->chg_v_dv = (uint16_t)v[1]; c->chg_a_da = (uint16_t)v[2];
+        c->chg_low_a_da = (uint16_t)v[3]; c->chg_low_mv = (uint16_t)v[4]; c->chg_spoof = v[5] != 0;
+        c->chg_spoof_v_dv = (uint16_t)v[6]; c->chg_spoof_a_da = (uint16_t)v[7]; c->chg_on_values = (uint8_t)v[8];
+        return true;
     }
     if (strcmp(tok[0], "blepin") == 0 && nt == 2) {
         /* "off" (older versions) is skipped: the default PIN applies */

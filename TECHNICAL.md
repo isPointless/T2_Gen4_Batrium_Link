@@ -39,7 +39,8 @@ tools/build_web.py            the display's web files, for the app (Gradle runs 
 tools/web_flasher.py          firmware parts + manifest for the browser flasher, and the website version
 tools/make_map.sh             the offline maps and waterway networks per region (tools/regions.txt); .github/workflows/map.yml runs it monthly
 tools/make_waterways.py       the routing network from OSM waterways and bridges (Geofabrik extract + osmium)
-tools/fis_openings.py         bridge clearances and widths from Rijkswaterstaat FIS (open data)
+tools/fis_openings.py         bridge openings, clearances, hours, phone, VHF from Rijkswaterstaat FIS (open data)
+tools/speed_rules.json        local speed limits where OSM has none (Amsterdam), applied by make_waterways.py
 shared/components/victron     Victron Instant Readout decoder (12 V charger), with AES-128
 web-flasher/index.html        the flasher page (ESP Web Tools); .github/workflows/pages.yml publishes it
 docs/SOURCES.md               the documents the code is based on (the documents themselves are not in git)

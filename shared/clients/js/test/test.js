@@ -37,7 +37,7 @@ log('golden vectors (written by the C encoder)');
 const lines = (await readText('clients/js/test/vectors.txt')).split('\n').filter((l) => l && l[0] !== '#');
 const V = {};
 for (const l of lines) { const [name, h] = l.split(' '); V[name] = unhex(h); }
-check(Object.keys(V).length === 32, 'vector count ' + Object.keys(V).length);
+check(Object.keys(V).length === 33, 'vector count ' + Object.keys(V).length);
 
 const expect = {
     info: { type: MSG.INFO, version: 1, nSignals: 41, maxNodes: 8, maxSignals: 32, flags: 1, uptimeMs: 123456, fw: 'gen4link 1.0', board: 'LilyGO T-2Can' },
@@ -72,7 +72,8 @@ const expect = {
            proto: 1, have2: 0xF8, shuntTemp: 23, ambientTemp: -3, minToFull: 90, minToEmpty: 300,
            critMon: [2, 0x10], warn: [1, 2, 4], supplyV: 13.5,
            chgFlags: 3, chgAgeMs: 350, chgV: Math.fround(55.2), chgA: 38.5, chgStatus: 2, chgMaxV: 56, chgMaxA: 40, chgControl: 0,
-           vicFlags: 0, vicAgeMs: 0, vicState: 0, vicError: 0, vicV: 0, vicA: 0, vicTemp: 0 },
+           vicFlags: 0, vicAgeMs: 0, vicState: 0, vicError: 0, vicV: 0, vicA: 0, vicTemp: 0,
+           ctlFlags: 0, ctlWhy: 0, ctlChargeFlags: 0, ctlV: 0, ctlA: 0 },
     req_bms: { type: REQ.BMS, reqId: 15 },
     req_view: { type: REQ.VIEW, reqId: 16, node: 3, signals: [{ sig: 3, periodMs: 100 }, { sig: 0, periodMs: 250 }] },
     req_view_end: { type: REQ.VIEW_END, reqId: 17, node: 0 },
@@ -80,6 +81,7 @@ const expect = {
     req_ota_data: { type: REQ.OTA_DATA, reqId: 19, offset: 0x1C2, data: new Uint8Array([0xE9, 0x05, 0x02, 0x20, 0xA5]) },
     req_ota_end: { type: REQ.OTA_END, reqId: 20 },
     req_ota_abort: { type: REQ.OTA_ABORT, reqId: 21 },
+    req_chg_test: { type: REQ.CHG_TEST, reqId: 22, value: 30 },
 };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 for (const [name, want] of Object.entries(expect)) {
@@ -90,21 +92,27 @@ for (const [name, want] of Object.entries(expect)) {
 }
 for (const name of Object.keys(V)) {                   /* truncations are rejected */
     let all = true;
-    /* appended later: SELECTION's flags byte, BMS's 17-byte (v1.4), 23-byte (charger) and 16-byte (12 V charger) blocks */
-    const last = name === 'selection' ? V[name].length - 1 : name === 'bms' ? V[name].length - 17 - 23 - 16 : V[name].length;
+    /* appended later: SELECTION's flags byte, BMS's 17-byte (v1.4), 23-byte (charger), 16-byte (12 V charger) and
+     * 11-byte (charger control) blocks */
+    const last = name === 'selection' ? V[name].length - 1 : name === 'bms' ? V[name].length - 17 - 23 - 16 - 11 : V[name].length;
     for (let k = 1; k < last; k++) { try { decode(V[name].subarray(0, k)); all = false; } catch (e) { /* expected */ } }
     check(all, name + ': a truncated message decoded');
 }
 
 {
-    const old = decode(V.bms.subarray(0, V.bms.length - 17 - 23 - 16));     /* a device from before the v1.4 block */
+    const c = 11;                                                             /* the charger control block */
+    const old = decode(V.bms.subarray(0, V.bms.length - 17 - 23 - 16 - c));  /* a device from before the v1.4 block */
     check(old.serial === 0x12345678 && old.proto === 0 && old.minToEmpty === 0 && old.chgFlags === 0, 'older BMS message');
-    const noChg = decode(V.bms.subarray(0, V.bms.length - 23 - 16));        /* before the charger block */
+    const noChg = decode(V.bms.subarray(0, V.bms.length - 23 - 16 - c));     /* before the charger block */
     check(noChg.proto === 1 && noChg.supplyV === 13.5 && noChg.chgFlags === 0, 'BMS message without the charger block');
-    const part = decode(V.bms.subarray(0, V.bms.length - 16 - 5));
+    const part = decode(V.bms.subarray(0, V.bms.length - 16 - 5 - c));
     check(part.proto === 1 && part.chgV === 0, 'partial charger block ignored');
-    const partVic = decode(V.bms.subarray(0, V.bms.length - 5));
+    const partVic = decode(V.bms.subarray(0, V.bms.length - 5 - c));
     check(partVic.chgStatus === 2 && partVic.vicFlags === 0, 'partial 12 V charger block ignored');
+    const noCtl = decode(V.bms.subarray(0, V.bms.length - c));
+    check(noCtl.vicFlags === 0 && noCtl.ctlFlags === 0 && noCtl.ctlV === 0, 'BMS message without the charger control block');
+    const partCtl = decode(V.bms.subarray(0, V.bms.length - 3));
+    check(partCtl.ctlFlags === 0, 'partial charger control block ignored');
 }
 
 /* ------------------------------------------------------------ fragments */
@@ -144,7 +152,6 @@ class SimDevice {
         this.requests = [];
     }
     open(onFragment, onClose) { this.toClient = onFragment; this.onClose = onClose; return Promise.resolve(); }
-    reopen() { return Promise.resolve(); }
     close() { return Promise.resolve(); }
     send(m) { for (const f of this.frag.split(encode(m), this.mtuPayload + 1)) this.toClient(f); }
     async write(f) {
@@ -273,6 +280,16 @@ class SimDevice {
     check(!link.connected, 'disconnected');
     await new Promise((r) => setTimeout(r, 200));
     check(link.connected && reconnected === 1 && link.catalog.length === 3, 'reconnected and synced');
+
+    /* a lost connection during a connect attempt: still one loop (no second connect) */
+    let opens = 0;
+    const keepOpen = dev.open.bind(dev);
+    dev.open = (a, b) => { opens++; return keepOpen(a, b); };
+    reconnected = 0;
+    dev.onClose();
+    dev.onClose();                               /* again while it is reconnecting */
+    await new Promise((r) => setTimeout(r, 200));
+    check(link.connected && reconnected === 1 && opens === 1, `one reconnect for two losses (${opens} opens, ${reconnected} connects)`);
     await link.close();
 }
 

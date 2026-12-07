@@ -40,4 +40,6 @@ void ble_link_scan(bool on, ble_link_mfg_fn fn);
 
 void ble_link_set_mask(uint16_t conn, uint8_t mask);
 int  ble_link_connections(void);
+/* Wrong passkeys in a row, and how long new pairings are still refused (s; 0 = not). */
+void ble_link_pairing(int *fails, uint32_t *locked_s);
 const char *ble_link_name(void);

@@ -80,6 +80,8 @@ enum {
     GP_REQ_OTA_DATA    = 0x94,   /* u32 offset, u16 n, n bytes: next part of the image (in order) */
     GP_REQ_OTA_END     = 0x95,   /* check the image, make it the boot image, restart (OK_RESTARTING) */
     GP_REQ_OTA_ABORT   = 0x96,   /* give up the update */
+    GP_REQ_CHG_TEST    = 0x97,   /* u32 s (0 = stop, at most 60): send the made-up charger status
+                                    to the Batrium (CAN A) now, whatever its flags say: does it react? */
 };
 #define GP_OTA_CHUNK_MAX 960     /* bytes per OTA_DATA (fits GP_MAX_MSG with room) */
 
@@ -115,6 +117,16 @@ enum {
     GP_SET_VIC_KEY1,
     GP_SET_VIC_KEY2,
     GP_SET_VIC_KEY3,
+    /* charger control (since 1.3.4; components/batrium/chgctl.h) */
+    GP_SET_CHG_BUS,        /* 25: the charger's bus: 0 = CAN A (listen only), 1 = CAN B (the device commands it) */
+    GP_SET_CHG_V,          /* charge voltage, 0.1 V (when the Batrium sends no command); 0 = not set */
+    GP_SET_CHG_A,          /* charge current, 0.1 A; 0 = not set */
+    GP_SET_CHG_LOW_A,      /* low-current mode current, 0.1 A; 0 = off */
+    GP_SET_CHG_LOW_MV,     /* ... from this highest cell voltage on, mV; 0 = off */
+    GP_SET_SPOOF,          /* 1: tell the Batrium a charger runs until it does */
+    GP_SET_SPOOF_V,        /* that status's voltage, 0.1 V; 0 = the shunt's voltage */
+    GP_SET_SPOOF_A,        /* its current, 0.1 A */
+    GP_SET_CHG_ON,         /* charge flag values meaning "charging on", bit n = value n (default 5: 0 and 2) */
     GP_SET_COUNT_          /* last + 1 */
 };
 
@@ -196,10 +208,30 @@ typedef struct {                                   /* GP_BMS */
     uint8_t  vic_state, vic_error;                 /* Victron charge state / error code */
     float    vic_v, vic_a;                         /* output 1; NAN n/a */
     int8_t   vic_temp;                             /* degC; 127 n/a */
+    /* block 4 (since 1.3.4): charger control (the charger on CAN B, commanded by the device) */
+    uint8_t  ctl_flags;                            /* GP_CTL_* */
+    uint8_t  ctl_why;                              /* why it doesn't charge: GP_CTL_WHY_* */
+    uint8_t  ctl_charge_flags;                     /* the Batrium's charge flags byte, raw */
+    float    ctl_v, ctl_a;                         /* the command sent to the charger */
 } gp_bms_t;
 #define GP_BMS_V14_BLOCK 17   /* bytes of the appended blocks */
 #define GP_BMS_CHG_BLOCK 23
 #define GP_BMS_VIC_BLOCK 16
+#define GP_BMS_CTL_BLOCK 11
+/* ctl_flags */
+#define GP_CTL_BUS_B     0x01u /* the charger is on CAN B: the device commands it */
+#define GP_CTL_ALLOWED   0x02u /* the Batrium allows charging */
+#define GP_CTL_ON        0x04u /* commanding the charger to charge */
+#define GP_CTL_LOW       0x08u /* low-current mode */
+#define GP_CTL_SPOOF     0x10u /* telling the Batrium a charger runs (made-up status) */
+#define GP_CTL_BATRIUM   0x20u /* the command comes from the Batrium's own TC command */
+#define GP_CTL_TEST      0x40u /* a spoof test is running (GP_REQ_CHG_TEST) */
+/* ctl_why */
+#define GP_CTL_WHY_NONE       0   /* charging, or the charger on CAN A */
+#define GP_CTL_WHY_NO_BATRIUM 1   /* no Native 2.0 flags and no Batrium command */
+#define GP_CTL_WHY_OFF        2   /* the Batrium's charge flags say off */
+#define GP_CTL_WHY_NOT_SET    3   /* no voltage / current set */
+#define GP_CTL_WHY_STOP       4   /* the Batrium's command says stop */
 
 typedef struct {
     uint8_t type;

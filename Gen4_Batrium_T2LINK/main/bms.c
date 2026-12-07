@@ -1,5 +1,6 @@
 /*
- * bms.c -- the battery bus (CAN A): Batrium WatchMon and TC charger. See bms.h.
+ * bms.c -- the battery bus (CAN A): Batrium WatchMon and TC charger, and the charger's
+ * control when it is on CAN B (chgctl.h). See bms.h.
  */
 #include "ble_link.h"
 #include <math.h>
@@ -11,6 +12,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
@@ -25,6 +27,9 @@ static tc_charger_t      s_chg;
 static volatile uint32_t s_t_any, s_frames;     /* any frame on the bus */
 static SemaphoreHandle_t s_lock;
 static bool              s_ok;
+static chgctl_t          s_ctl;                 /* charger control (under s_lock) */
+static QueueHandle_t     s_chg_txq;             /* commands for CAN B, sent by the CAN task */
+static volatile bool     s_chg_b_new;           /* a charger status arrived on CAN B */
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -47,6 +52,88 @@ bool bms_charger(tc_charger_t *out)
 }
 
 bool bms_bus_active(uint32_t max_age_ms) { return s_frames && now_ms() - s_t_any < max_age_ms; }
+
+/* ---------------------------------------------------------- charger control */
+
+bool bms_charger_on_b(void) { return g_cfg.chg_bus == 1; }
+
+static void ctl_cfg(chgctl_cfg_t *c)
+{
+    chgctl_cfg_default(c);
+    c->on_b = g_cfg.chg_bus == 1;
+    c->v = g_cfg.chg_v_dv * 0.1f;
+    c->a = g_cfg.chg_a_da * 0.1f;
+    c->low_a = g_cfg.chg_low_a_da * 0.1f;
+    c->low_mv = g_cfg.chg_low_mv;
+    c->spoof = g_cfg.chg_spoof;
+    c->spoof_v = g_cfg.chg_spoof_v_dv * 0.1f;
+    c->spoof_a = g_cfg.chg_spoof_a_da * 0.1f;
+    c->on_values = g_cfg.chg_on_values;
+}
+
+void bms_on_bus_b_frame(const can_frame_t *f)               /* CAN task */
+{
+    if (!s_lock || !bms_charger_on_b() || !f->ext || f->id != TC_ID_STATUS) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    tc_on_frame(&s_chg, f, now_ms());
+    xSemaphoreGive(s_lock);
+    s_chg_b_new = true;
+}
+
+bool bms_charger_tx(can_frame_t *f)                          /* CAN task */
+{
+    return s_chg_txq && xQueueReceive(s_chg_txq, f, 0) == pdTRUE;
+}
+
+void bms_chgctl(chgctl_t *out)
+{
+    if (!s_lock) { chgctl_init(out); return; }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *out = s_ctl;
+    xSemaphoreGive(s_lock);
+}
+
+uint8_t bms_charger_test(uint32_t seconds, char *why, size_t why_len)
+{
+    if (!s_lock || !s_ok) { snprintf(why, why_len, "no CAN A controller"); return GP_E_UPDATE; }
+    chgctl_cfg_t cc;
+    ctl_cfg(&cc);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    uint32_t t = now_ms();
+    const char *no = seconds ? chgctl_test_ok(&cc, &s_bat, batrium_alive(&s_bat, t, BMS_STALE_MS), &s_chg, t) : NULL;
+    if (no) { xSemaphoreGive(s_lock); snprintf(why, why_len, "%s", no); return GP_E_BUSY; }
+    chgctl_test(&s_ctl, t, seconds);
+    xSemaphoreGive(s_lock);
+    char line[64];
+    snprintf(line, sizeof(line), "C,%" PRIu32 ",SPOOF TEST %s", t, seconds ? "start" : "stop");
+    app_out_line(line);
+    return GP_OK;
+}
+
+/* about every 100 ms (BMS task): decide, then send to CAN A here and queue the command
+ * for CAN B. Each frame is checked against the one ID its bus may carry. */
+static bool ctl_tick(uint32_t t)
+{
+    chgctl_cfg_t cc;
+    ctl_cfg(&cc);
+    chgctl_out_t o;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool before = s_ctl.on, low = s_ctl.low, spoof = s_ctl.spoofing, test = s_ctl.testing;
+    uint8_t why = s_ctl.why;
+    chgctl_tick(&s_ctl, &cc, &s_bat, batrium_alive(&s_bat, t, BMS_STALE_MS), &s_chg, t, &o);
+    bool changed = before != s_ctl.on || low != s_ctl.low || spoof != s_ctl.spoofing || why != s_ctl.why || test != s_ctl.testing;
+    xSemaphoreGive(s_lock);
+    if (o.send_a && s_ok && tc_tx_ok_battery_bus(&o.a)) (void)spican_send(&o.a);
+    if (o.send_b && tc_tx_ok_charger_bus(&o.b)) (void)xQueueSend(s_chg_txq, &o.b, 0);
+    if (changed) {
+        char line[96];
+        snprintf(line, sizeof(line), "C,%" PRIu32 ",%s%s%s,why %u,flags %u,%.1fV %.1fA", t, s_ctl.on ? "CHARGE" : "STOP",
+                 s_ctl.low ? " LOW" : "", s_ctl.spoofing ? " SPOOF" : "", s_ctl.why, s_ctl.charge_flags,
+                 (double)s_ctl.cmd_v, (double)s_ctl.cmd_a);
+        app_out_line(line);
+    }
+    return changed;
+}
 uint32_t bms_bus_frames(void) { return s_frames; }
 
 /* ---------------------------------------------------------- 12 V charger (Victron) */
@@ -160,12 +247,21 @@ void bms_fill_msg(gp_msg_t *m)
     m->u.bms.vic_v = v.v[0];
     m->u.bms.vic_a = v.a[0];
     m->u.bms.vic_temp = isnan(v.temp_c) ? 127 : (int8_t)v.temp_c;
+    chgctl_t k;
+    bms_chgctl(&k);
+    m->u.bms.ctl_flags = (bms_charger_on_b() ? GP_CTL_BUS_B : 0) | (k.allowed ? GP_CTL_ALLOWED : 0) | (k.on ? GP_CTL_ON : 0) |
+                         (k.low ? GP_CTL_LOW : 0) | (k.spoofing ? GP_CTL_SPOOF : 0) | (k.from_batrium ? GP_CTL_BATRIUM : 0) |
+                         (k.testing ? GP_CTL_TEST : 0);
+    m->u.bms.ctl_why = k.why;
+    m->u.bms.ctl_charge_flags = k.charge_flags;
+    m->u.bms.ctl_v = k.cmd_v;
+    m->u.bms.ctl_a = k.cmd_a;
 }
 
 static void bms_task(void *arg)
 {
     (void)arg;
-    uint32_t t_push = 0, t_line = 0, t_last_push = 0;
+    uint32_t t_push = 0, t_line = 0, t_last_push = 0, t_ctl = 0;
     bool dirty = false, was_present = false;
     for (;;) {
         can_frame_t f;
@@ -189,6 +285,11 @@ static void bms_task(void *arg)
         }
 
         uint32_t t = now_ms();
+        if (t - t_ctl >= 100) {
+            t_ctl = t;
+            if (ctl_tick(t)) dirty = true;
+        }
+        if (s_chg_b_new) { s_chg_b_new = false; dirty = true; }
         batrium_t b;
         bool bat_present = bms_snapshot(&b);
         tc_charger_t c;
@@ -226,8 +327,10 @@ static void bms_task(void *arg)
 void bms_start(uint32_t kbit, uint32_t base)
 {
     s_lock = xSemaphoreCreateMutex();
+    s_chg_txq = xQueueCreate(4, sizeof(can_frame_t));
     batrium_init(&s_bat, base);
     tc_init(&s_chg);
+    chgctl_init(&s_ctl);
     esp_err_t e = spican_start(kbit);
     s_ok = e == ESP_OK;
     if (!s_ok) ESP_LOGE(TAG, "CAN A controller start failed: %s (no battery data)", esp_err_to_name(e));

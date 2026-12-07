@@ -8,6 +8,7 @@ Input: OpenStreetMap waterway lines as GeoJSON sequence, from a Geofabrik extrac
     osmium export br.osm.pbf -f geojsonseq -o br.geojsonseq
     python3 -I tools/fis_openings.py fis.json
     python3 -I tools/make_waterways.py ww.geojsonseq release/map/nl-waterways-<date>.json.gz [br.geojsonseq] [--fis fis.json]
+        [--speed-rules tools/speed_rules.json --areas boundaries.geojsonseq]
 (tools/make_map.sh does all of it.)
 
 Bridges: where a bridge (a road, railway or path with bridge=*, or man_made=bridge) crosses
@@ -33,9 +34,12 @@ Output (gzip JSON, compact): {
   "edges": [[a, b, length_m, way, dir, [dlon, dlat, ...]], ...]
             dir 0 both ways, 1 only a->b, 2 only b->a; the shape between a and b as
             1e-6 degree steps from a
-  "ways":  [[name, cemt, maxspeed, width, depth, maxheight, maxdraft], ...]
+  "ways":  [[name, cemt, maxspeed, width, depth, maxheight, maxdraft, (speed rule source)], ...]
+           the 8th field only where the speed comes from a local rule (speed_rules.json), not OSM
   "bridges": [[lon*1e6, lat*1e6, edge, name, ref, clearance_m or null, width_m or null, movable 0/1, "osm"|"fis",
-               (FIS only:) [[clearance, width, movable, other clearance], ...] per opening, reference level], ...]
+               (FIS only:) [[clearance, width, movable, other clearance], ...] per opening, reference level,
+               [phone, [VHF channels], remote 0/1, note, operating times id, authority, authority phone] or null], ...]
+  "optimes": {id: [note, [[start MMDD, end MMDD, [[days bits Mon..Sun+holiday, from min, to min, how, note], ...]], ...]]}
              clearance/width/movable: the lowest clearance, the widest opening, whether one opens
 }
 """
@@ -207,7 +211,9 @@ def add_fis(net, path):
     them all: the app lets a boat through when one of them fits. Every OSM bridge within
     30 m of the FIS bridge gets its openings (a bridge over a junction is on several
     stretches); a FIS bridge without one is added at the nearest stretch."""
-    fis = json.load(open(path))["openings"]
+    data = json.load(open(path))
+    fis, binfo, optimes = data["openings"], data.get("bridgeinfo") or {}, data.get("optimes") or {}
+    used_times = {}
     shapes = net.get("_shapes")
     if shapes is None:                                 # no OSM bridges given: shapes from the edges
         add_bridges_shapes(net)
@@ -257,6 +263,9 @@ def add_fis(net, path):
         clr, wid = (min(clrs) if clrs else None), (max(wids) if wids else None)
         movable = 1 if any(x[2] for x in openings) else 0
         name, ref = ops[0].get("name") or "", ops[0].get("reference") or ""
+        info = binfo.get(str(ops[0].get("bridge")))
+        if info and info[4]:
+            used_times[info[4]] = optimes.get(info[4])
         near = []                                      # OSM bridges within 30 m of any of its openings
         for o in ops:
             q = (o["lon"], o["lat"])
@@ -270,14 +279,15 @@ def add_fis(net, path):
                 b[5], b[6], b[7], b[8] = clr, wid, movable, "fis"
                 if not b[3]:
                     b[3] = name
-                b[9:] = [openings, ref]
+                b[9:] = [openings, ref, info]
             matched += 1
         else:
-            b = [round(best[1] * 1e6), round(best[2] * 1e6), best[0], name, "", clr, wid, movable, "fis", openings, ref]
+            b = [round(best[1] * 1e6), round(best[2] * 1e6), best[0], name, "", clr, wid, movable, "fis", openings, ref, info]
             net["bridges"].append(b)
             bgrid.setdefault(bkey(b), []).append(b)
             added += 1
-    print(f"FIS: {matched} bridges onto OSM bridges, {added} added")
+    net["optimes"] = {k: v for k, v in used_times.items() if v}
+    print(f"FIS: {matched} bridges onto OSM bridges, {added} added; {len(net['optimes'])} operating schedules")
 
 
 def add_bridges_shapes(net):
@@ -339,11 +349,78 @@ def build(src):
             "nodes": nodes, "edges": edges, "ways": ways}
 
 
+def inside(p, geom):
+    """point in a (Multi)Polygon, GeoJSON coordinates; holes count as outside"""
+    polys = geom["coordinates"] if geom["type"] == "MultiPolygon" else [geom["coordinates"]]
+    def in_ring(ring):
+        x, y, n, j, c = p[0], p[1], len(ring), len(ring) - 1, False
+        for i in range(n):
+            xi, yi = ring[i]; xj, yj = ring[j]
+            if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+                c = not c
+            j = i
+        return c
+    return any(in_ring(rings[0]) and not any(in_ring(h) for h in rings[1:]) for rings in polys)
+
+
+def add_speed_rules(net, rules_path, areas_path):
+    """Local speed rules where OSM has no maxspeed: per stretch inside the rule's area (the
+    stretch's middle point), into a copy of its waterway entry with the speed and the source."""
+    rules = json.load(open(rules_path))["rules"]
+    areas = []
+    for line in open(areas_path, encoding="utf-8"):
+        line = line.strip().lstrip("\x1e")
+        if not line:
+            continue
+        f = json.loads(line)
+        p = f.get("properties") or {}
+        for r in rules:
+            if p.get("name") == r["area"]["name"] and str(p.get("admin_level")) == r["area"]["admin_level"]:
+                g = f["geometry"]
+                xs = [c[0] for poly in (g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]) for c in poly[0]]
+                ys = [c[1] for poly in (g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]) for c in poly[0]]
+                areas.append((r, g, (min(xs), min(ys), max(xs), max(ys))))
+    nodes, ways, copy_of, n = net["nodes"], net["ways"], {}, 0
+    for e in net["edges"]:
+        w = ways[e[3]]
+        if w[2]:                                         # OSM has a speed: kept
+            continue
+        x, y = nodes[2 * e[0]], nodes[2 * e[0] + 1]
+        st = e[5]
+        for i in range(0, min(len(st), 2 * (len(st) // 4 + 1)), 2):   # about the middle of the stretch
+            x += st[i]; y += st[i + 1]
+        p = (x / 1e6, y / 1e6)
+        for r, g, bb in areas:
+            if not (bb[0] <= p[0] <= bb[2] and bb[1] <= p[1] <= bb[3]) or not inside(p, g):
+                continue
+            kmh = r.get("by_name_kmh", {}).get(w[0])
+            if kmh is None and w[1] in r["classes"]:
+                kmh = r["default_kmh"]
+            if kmh is None:
+                break
+            key = (e[3], kmh, r["source"])
+            if key not in copy_of:
+                copy_of[key] = len(ways)
+                ways.append(w[:2] + [("%g" % kmh)] + w[3:7] + [r["source"]])
+            e[3] = copy_of[key]
+            n += 1
+            break
+    print(f"speed rules: {n} stretches given a rule speed")
+
+
 def main(argv):
-    fis = None
+    fis = rules = areas = None
     if "--fis" in argv:
         i = argv.index("--fis")
         fis = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
+    if "--speed-rules" in argv:
+        i = argv.index("--speed-rules")
+        rules = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
+    if "--areas" in argv:
+        i = argv.index("--areas")
+        areas = argv[i + 1]
         argv = argv[:i] + argv[i + 2:]
     if len(argv) not in (2, 3):
         sys.exit(__doc__)
@@ -353,6 +430,8 @@ def main(argv):
         add_bridges(net, argv[2])
     if fis:
         add_fis(net, fis)
+    if rules and areas:
+        add_speed_rules(net, rules, areas)
     net.pop("_shapes", None)
     data = json.dumps(net, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     with gzip.open(argv[1], "wb", compresslevel=9) as f:

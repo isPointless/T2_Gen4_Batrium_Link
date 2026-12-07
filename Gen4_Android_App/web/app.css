@@ -253,6 +253,9 @@ html.mapmode, html.mapmode body, html.mapmode main { background: transparent; }
 .mcard .mv b { font-size: clamp(22px, 3.6vh, 38px); font-weight: 700; }
 .mcard .mv i { font-style: normal; color: var(--dim); font-size: 13px; margin-left: 3px; }
 #btn-map { font-size: 15px; font-weight: 600; letter-spacing: .08em; }
+/* battery saver: lit while on */
+#btn-saver { font-size: 14px; font-weight: 700; letter-spacing: .08em; color: var(--dim); }
+#btn-saver.on { background: var(--ok); color: #0b1218; }
 
 /* tablet battery (header) */
 #tab-bat { display: flex; align-items: center; gap: 6px; color: var(--dim); font-size: 15px; font-variant-numeric: tabular-nums; }
@@ -337,7 +340,7 @@ input.slider { width: 320px; height: 40px; accent-color: var(--accent); }
 #sog-badge s { grid-column: 1 / 4; }
 
 /* pin rows: dragged by the number; moved rows light up */
-#pinlist .pin { position: relative; background: var(--panel); touch-action: none; }
+#pinlist .pin { position: relative; background: var(--panel); touch-action: pan-y; }
 #pinlist .pin b { cursor: grab; touch-action: none; }
 #pinlist .pin.dragging { z-index: 5; background: var(--panel2); box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
 #pinlist .pin.moved { animation: pinflash .9s ease; }
@@ -371,3 +374,12 @@ input.slider { width: 320px; height: 40px; accent-color: var(--accent); }
 #cards:not(.scroll) .card:has(.stripe) { min-height: 132px; }      /* title or banner, figures, direction bars */
 .card.tight .v.small, .card.tight .stripe .lbl, .card.tight .chg { display: none; }
 #mapcards { overflow-y: auto; }
+
+/* a T2 setting that doesn't apply now (its note says why) */
+.set.off label { opacity: .55; }
+
+/* bridge hours: one time window per line */
+#infopanel .kv span { white-space: pre-line; }
+
+/* the spoof test button: room for "Stop the test" */
+#btn-chgtest { white-space: nowrap; min-width: 150px; }

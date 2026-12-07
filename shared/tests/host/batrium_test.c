@@ -179,6 +179,22 @@ int main(void)
         for (int k = 0; k < 4; k++) { can_frame_t f = fr(BASE + fast[k], z); batrium_on_frame(&r, &f, t); }
     }
     CHECK(r.base == BASE, "WatchMon rates: base 0x%08X", (unsigned)r.base);
+    /* the preferred base (10): found after one cycle and a bit, not the settle time */
+    batrium_init(&r, 0);
+    uint32_t found = 0;
+    for (uint32_t t = 0; t <= 1000 && !found; t += 100) {
+        static const uint8_t fast[4] = { 1, 4, 6, 7 };
+        for (int k = 0; k < 4; k++) { can_frame_t f = fr(BAT_BASE_PREFERRED + fast[k], z); batrium_on_frame(&r, &f, t); }
+        if (r.base) found = t;
+    }
+    CHECK(r.base == BAT_BASE_PREFERRED && r.base_auto && found <= 200, "preferred base 0x%08X at %u ms", (unsigned)r.base, (unsigned)found);
+    /* a WatchMon at base 11 (IDs 11..18) is not taken for 10 once its +7 (18) is seen */
+    batrium_init(&r, 0);
+    for (uint32_t t = 0; t <= 1000; t += 100) {
+        static const uint8_t fast[4] = { 1, 4, 6, 7 };
+        for (int k = 0; k < 4; k++) { can_frame_t f = fr(11 + fast[k], z); batrium_on_frame(&r, &f, t); }
+    }
+    CHECK(r.base == 11, "base 11 next to the preferred one: 0x%08X", (unsigned)r.base);
 
     printf("decoding\n");
     feed_all(&b, BASE, 100);

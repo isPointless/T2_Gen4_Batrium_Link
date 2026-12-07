@@ -67,6 +67,7 @@ async function onSynced(l) {
     linkState = 'up';
     formBasic.verify();
     formAdv.verify();
+    formChg.verify();
     verifyPin();
     checkFirmware().catch((e) => console.log('firmware check: ' + e.message));
     await applyViews();
@@ -83,7 +84,7 @@ function wire(l) {
     l.on('sleep', () => { t2Sleeping = true; });
     l.on('ready', () => render());
     l.on('online', () => applyViews());
-    l.on('config', () => { if (screen === 'settings') { formBasic.render(); formAdv.render(); } });
+    l.on('config', () => { if (screen === 'settings') { formBasic.render(); formAdv.render(); formChg.render(); } });
     l.on('error', (e) => console.log('gen4link: ' + (e && e.message)));
 }
 
@@ -94,21 +95,36 @@ async function startLink(transport) {
         if (!cfg.t2addr) return chooseLink(false);
         transport = new AndroidTransport(cfg.t2addr, cfg.t2name);
     }
-    const l = new Gen4Link(transport, { autoReconnect: true, reconnectMs: 2000, timeoutMs: 5000 });
+    /* gen4link keeps (re)connecting by itself, one attempt at a time; this only shows it */
+    const l = new Gen4Link(transport, { reconnectMs: 3000, timeoutMs: 5000 });
     link = l;
     wire(l);
+    l.on('retry', (e) => {
+        if (l !== link) return;
+        linkError = e.message;
+        if (!IN_APP) webPairingHelp(e);
+        linkState = 'searching';
+        render();
+    });
     linkState = 'connecting';
     render();
-    while (link === l) {
-        try { await l.connect(); return; } catch (e) {
-            if (link !== l) return;
-            linkError = e.message;
-            linkState = 'searching';
-            render();
-            await sleep(3000);
-            if (link === l) linkState = 'connecting';
-        }
-    }
+    l.connect().catch(() => { /* closed: another T2 link was chosen */ });
+}
+
+/* Website: a connection that fails is nearly always pairing (the browser only says "GATT
+ * error" or similar). Explained once per visit. */
+function webPairingHelp(e) {
+    if (webPairingHelp.shown) return;
+    webPairingHelp.shown = true;
+    console.log('connect: ' + (e && (e.name + ' ' + e.message)));
+    ask('Not connected', 'The T2 link only talks to a paired device. When your computer asks for a code "shown on the device" ' +
+        '(the T2 link has no display), enter its Bluetooth PIN: 654321 unless it was changed in the app.\n\n' +
+        'Still failing?\n' +
+        '\u2022 A wrong PIN is not reported as such: the browser just loses the connection.\n' +
+        '\u2022 After 3 wrong PINs the T2 link refuses new pairings for 10 minutes (or until it restarts).\n' +
+        '\u2022 If this computer was paired with it before (or its PIN changed since), remove \u201C' + (cfg.t2name || 'Gen4Link-\u2026') +
+        '\u201D from the computer\u2019s Bluetooth devices and connect again.\n' +
+        '\u2022 The tablet app and the website can be connected at the same time.', { no: false });
 }
 
 /* choosing a T2 link. App: scan; with none chosen yet, the first one found is taken.
@@ -181,3 +197,16 @@ if (window.BLE) window.BLE.scanListeners.add((d) => {
     $('#found').appendChild(b);
 });
 if (window.BLE) window.BLE.stateListeners.add((s) => { if (!s.bluetoothOn) linkError = 'Bluetooth is off'; });
+/* the stored Bluetooth PIN didn't pair twice: ask for it (Android's own PIN dialog can't
+ * show over the kiosk); the next pairing attempt uses it */
+if (window.BLE && window.BLE.pinListeners) window.BLE.pinListeners.add(async () => {
+    if (askPin.open) return;
+    askPin.open = true;
+    try {
+        const v = await ask('Bluetooth PIN', `${cfg.t2name || 'The T2 link'} doesn\u2019t accept the stored PIN. Enter its Bluetooth PIN ` +
+            '(6 digits; 654321 unless it was changed). After 3 wrong PINs it refuses pairing for 10 minutes.', { input: true, yes: 'Pair' });
+        if (v !== null && /^\d{6}$/.test(v.trim()) && window.Native && Native.setPin) { Native.setPin(v.trim()); toast('PIN stored: pairing again'); }
+        else if (v !== null) toast('The PIN has 6 digits');
+    } finally { askPin.open = false; }
+});
+function askPin() {}

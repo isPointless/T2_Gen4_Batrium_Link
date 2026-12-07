@@ -1,0 +1,12 @@
+{
+  "about": "Speed limits that hold by local rule where OpenStreetMap has no maxspeed on the waterway. Applied by tools/make_waterways.py --speed-rules, per stretch inside the area (an OSM boundary: name and admin_level), never over a mapped maxspeed. classes: the CEMT classes the default applies to ('' = none); bigger fairways (port, IJ, canals of the state) have their own rules and are left out. The app shows these as 'rule' speeds.",
+  "rules": [
+    {
+      "area": { "name": "Amsterdam", "admin_level": "8" },
+      "source": "Amsterdam",
+      "default_kmh": 6,
+      "classes": ["", "0", "I", "II", "III"],
+      "by_name_kmh": { "Amstel": 7.5, "Kostverlorenvaart": 7.5, "Schinkel": 7.5 }
+    }
+  ]
+}

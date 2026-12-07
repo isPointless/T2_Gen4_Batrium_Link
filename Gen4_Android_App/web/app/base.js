@@ -237,7 +237,7 @@ function gpsQuality() {
     return acc === null || acc === undefined ? 'mid' : acc <= 5 ? 'high' : acc <= 15 ? 'mid' : 'low';
 }
 function gpsStart() {
-    if (!cfg.gps) return;
+    if (!cfg.gps || (cfg.saver && !nav)) return;           /* battery saver: off, unless navigating */
     if (window.Gps) { Gps.start(); return; }
     if (!navigator.geolocation || gps.watch !== null) return;
     gps.watch = navigator.geolocation.watchPosition((p) => window.GPS.onFix(JSON.stringify({

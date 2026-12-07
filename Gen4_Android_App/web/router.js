@@ -38,6 +38,7 @@ class WaterNet {
         const list = Array.isArray(jsons) ? jsons : [jsons];
         /* join the networks: the same point (1e-6 degrees) is the same node */
         const keyOf = new Map(), lon = [], lat = [], edges = [], ways = [], bridges = [];
+        this.optimes = {};                       /* operating times of bridges, by FIS id */
         for (const j of list) {
             const map = new Int32Array(j.nodes.length / 2);
             for (let i = 0; i < map.length; i++) {
@@ -49,6 +50,7 @@ class WaterNet {
             const w0 = ways.length, e0 = edges.length;
             ways.push(...j.ways);
             for (const e of j.edges) edges.push([map[e[0]], map[e[1]], e[2], e[3] + w0, e[4], e[5]]);
+            Object.assign(this.optimes, j.optimes || {});
             for (const b of j.bridges || []) {
                 const clr = b[5] === undefined ? null : b[5], width = b[6] === undefined ? null : b[6];
                 /* the openings (FIS); older files and OSM bridges: one, from the summary */
@@ -56,7 +58,9 @@ class WaterNet {
                     ? b[9].map((o) => ({ clr: o[0] === undefined ? null : o[0], width: o[1] === undefined ? null : o[1], movable: !!o[2], other: o[3] === undefined ? null : o[3] }))
                     : [{ clr, width, movable: !!b[7], other: null }];
                 bridges.push({ key: b[0] + ',' + b[1], lon: b[0] / 1e6, lat: b[1] / 1e6, edge: b[2] + e0, name: b[3] || '', ref: b[4] || '',
-                    clr, width, movable: openings.some((o) => o.movable), src: b[8] || 'osm', openings, level: b[10] || '' });
+                    clr, width, movable: openings.some((o) => o.movable), src: b[8] || 'osm', openings, level: b[10] || '',
+                    info: Array.isArray(b[11]) ? { phone: b[11][0], vhf: b[11][1] || [], remote: !!b[11][2], note: b[11][3],
+                        times: b[11][4], authority: b[11][5], authorityPhone: b[11][6] } : null });
             }
         }
         this.ways = ways;
@@ -222,17 +226,51 @@ class WaterNet {
         const s = this.snap(p);
         if (!s || s.meters > max) return null;
         const w = this.edges[s.edge][3], name = this.ways[w][0];
-        const ks = name ? this.edges.map((e, k) => k).filter((k) => this.ways[this.edges[k][3]][0] === name) : [s.edge];
-        let minLon = 180, minLat = 90, maxLon = -180, maxLat = -90, length = 0, oneway = false, bridges = 0;
+        const ks = name ? this.sameNameRun(s.edge) : [s.edge];
+        let minLon = 180, minLat = 90, maxLon = -180, maxLat = -90, length = 0, oneway = false;
+        const seen = [];                                     /* bridges, each once (not its points) */
         for (const k of ks) {
             for (const q of this.shapes[k]) { minLon = Math.min(minLon, q[0]); maxLon = Math.max(maxLon, q[0]); minLat = Math.min(minLat, q[1]); maxLat = Math.max(maxLat, q[1]); }
             length += this.edges[k][2];
             if (this.edges[k][4]) oneway = true;
-            bridges += (this.edgeBridges.get(k) || []).length;
+            for (const i of this.edgeBridges.get(k) || []) {
+                const b = this.bridges[i];
+                if (!seen.some((y) => WaterNet.sameBridge(y, b))) seen.push(b);
+            }
         }
-        const [, cemt, maxspeed, width, depth, height, maxdraft] = this.ways[w];
-        return { name: name || '', cemt, maxspeed, width, depth, height, maxdraft, length, oneway, bridges,
+        const [, cemt, maxspeed, width, depth, height, maxdraft, speedRule] = this.ways[w];
+        return { name: name || '', cemt, maxspeed, speedRule: speedRule || '', width, depth, height, maxdraft, length, oneway, bridges: seen.length,
                  bounds: [minLon, minLat, maxLon, maxLat], edges: ks };
+    }
+
+    /** the stretches of the waterway edge k is on: those with its name that connect to it
+     *  (stretch to stretch at junctions), not every waterway of that name in the country */
+    sameNameRun(k) {
+        if (!this._atNode) {
+            this._atNode = Array.from({ length: this.n }, () => []);
+            this.edges.forEach((e, i) => { this._atNode[e[0]].push(i); this._atNode[e[1]].push(i); });
+        }
+        const name = this.ways[this.edges[k][3]][0], seen = new Set([k]), todo = [k];
+        while (todo.length) {
+            const e = this.edges[todo.pop()];
+            for (const x of [e[0], e[1]]) for (const j of this._atNode[x]) {
+                if (!seen.has(j) && this.ways[this.edges[j][3]][0] === name) { seen.add(j); todo.push(j); }
+            }
+        }
+        return [...seen];
+    }
+
+    /** a bridge's operating hours on a date: { rules: [{ from, to, how, note }], note, period } or
+     *  null when unknown. from / to: minutes of the day. */
+    hoursOn(b, date) {
+        const t = b.info && b.info.times ? this.optimes[b.info.times] : null;
+        if (!t) return null;
+        const md = String(date.getMonth() + 1).padStart(2, '0') + String(date.getDate()).padStart(2, '0');
+        const day = 1 << ((date.getDay() + 6) % 7);                 /* Monday bit 0 */
+        const p = t[1].find((x) => (x[0] <= x[1] ? md >= x[0] && md <= x[1] : md >= x[0] || md <= x[1]));
+        if (!p) return { rules: [], note: t[0], period: null };
+        return { rules: p[2].filter((r) => r[0] & day).map((r) => ({ from: r[1], to: r[2], how: r[3], note: r[4] }))
+            .sort((a, c) => a.from - c.from), note: t[0], period: [p[0], p[1]] };
     }
 
     /** a filter for route(): avoid what the boat doesn't fit through */

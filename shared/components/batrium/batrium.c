@@ -157,6 +157,16 @@ static void detect(batrium_t *b, uint32_t id, uint32_t now_ms)
         b->seen_next = (uint8_t)((b->seen_next + 1) % 32);
         if (b->seen_n < 32) b->seen_n++;
     }
+    /* the preferred base first: its +1, +4, +6, +7 and not +8, through a whole cycle */
+    if (base_ok(b, BAT_BASE_PREFERRED) && seen(b, BAT_BASE_PREFERRED + 6)) {
+        if (!b->t_pref_ms) b->t_pref_ms = now_ms ? now_ms : 1;
+        else if (now_ms - b->t_pref_ms >= BAT_PREF_SETTLE_MS) {
+            b->base = BAT_BASE_PREFERRED;
+            b->base_auto = true;
+            b->proto = BAT_PROTO_NATIVE2;
+            return;
+        }
+    } else b->t_pref_ms = 0;
     if (!b->cand) {
         static const uint8_t offs[3] = { 1, 4, 7 };
         for (int k = 0; k < 3 && !b->cand; k++) {
@@ -168,6 +178,12 @@ static void detect(batrium_t *b, uint32_t id, uint32_t now_ms)
     }
     if (now_ms - b->t_cand_ms < BAT_DETECT_SETTLE_MS) return;
     b->cand = false;
+    if (base_ok(b, BAT_BASE_PREFERRED)) {
+        b->base = BAT_BASE_PREFERRED;
+        b->base_auto = true;
+        b->proto = BAT_PROTO_NATIVE2;
+        return;
+    }
     for (uint8_t i = 0; i < b->seen_n; i++) {
         uint32_t base = b->seen_id[i] - 1;                          /* as if it were base+1 */
         if (b->seen_id[i] >= 1 && base_ok(b, base)) {

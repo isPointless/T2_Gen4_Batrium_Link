@@ -29,6 +29,18 @@ bool bms_bus_active(uint32_t max_age_ms);
 void bms_victron_key(const uint8_t key[16]);
 void bms_victron_tick(bool ble_up);
 bool bms_victron(victron_ac_t *out, uint32_t *age_ms);   /* false: not heard lately */
+/* Charger control (chgctl.h): the charger on CAN B (setting chgbus 1), commanded by the
+ * T2 link. The CAN task hands the charger's frames from CAN B to bms_on_bus_b_frame()
+ * and sends what bms_charger_tx() gives (the command; queued by the BMS task). */
+#include "chgctl.h"
+bool bms_charger_on_b(void);
+void bms_on_bus_b_frame(const can_frame_t *f);
+bool bms_charger_tx(can_frame_t *f);
+void bms_chgctl(chgctl_t *out);             /* copy of the control state */
+/* Spoof test for s seconds (0 = stop): a GP_* status. GP_E_BUSY when it can't start now (why:
+ * a charger is heard, no Batrium flags, or they say charging is off), GP_E_UPDATE without a
+ * CAN A controller. */
+uint8_t bms_charger_test(uint32_t seconds, char *why, size_t why_len);
 /* Frames received on the battery bus since start (any). */
 uint32_t bms_bus_frames(void);
 /* The state as a protocol message. */

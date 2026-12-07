@@ -61,12 +61,16 @@ if [ "$WATERWAYS" = 1 ]; then
     osmium export "$tmp/ww.osm.pbf" -f geojsonseq --geometry-types=linestring -o "$tmp/ww.geojsonseq"
     osmium tags-filter "$tmp/region.osm.pbf" w/bridge w/man_made=bridge -o "$tmp/br.osm.pbf"
     osmium export "$tmp/br.osm.pbf" -f geojsonseq -o "$tmp/br.geojsonseq"
+    # municipal boundaries, for the local speed rules (tools/speed_rules.json)
+    osmium tags-filter "$tmp/region.osm.pbf" r/boundary=administrative -o "$tmp/adm.osm.pbf"
+    osmium export "$tmp/adm.osm.pbf" -f geojsonseq --geometry-types=polygon -o "$tmp/adm.geojsonseq"
     ww="$root/release/map/$REGION-waterways-$build.json.gz"
     fis=""
     if [ "$REGION" = nl ]; then                    # Rijkswaterstaat's bridge clearances (the Netherlands)
         python3 -I "$root/tools/fis_openings.py" "$tmp/fis.json" && fis="--fis $tmp/fis.json"
     fi
-    python3 -I "$root/tools/make_waterways.py" "$tmp/ww.geojsonseq" "$ww" "$tmp/br.geojsonseq" $fis
+    python3 -I "$root/tools/make_waterways.py" "$tmp/ww.geojsonseq" "$ww" "$tmp/br.geojsonseq" $fis \
+        --speed-rules "$root/tools/speed_rules.json" --areas "$tmp/adm.geojsonseq"
     echo "$ww" >> "$root/release/map/latest.txt"
     rm -r "$tmp"
 fi

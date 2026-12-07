@@ -868,7 +868,7 @@ static void test_config(void)
     CHECK(skipped == 3 && c2.kbit == 500 && c2.sdo_timeout_ms == 75 && c2.n_nodes == 1 && c2.node[0].n == 1,
           "unknown lines skipped: %d skipped, %u nodes", skipped, c2.n_nodes);
     CHECK(gen4_cfg_from_text(&c2, "garbage") == -1 && c2.n_nodes == 0, "no header");
-    CHECK(c.boot_delay_s == 10 && c.ble_passkey == 654321 && strstr(txt, "bootdelay 10\nbms 500 0x00000000\nquiet 1\npdo 1\nbmswake 120 5\nchglisten 5\nsleepconn 0\nblepin 654321\n"), "boot delay, passkey defaults");
+    CHECK(c.boot_delay_s == 10 && c.ble_passkey == 654321 && strstr(txt, "bootdelay 10\nbms 500 0x00000000\nquiet 1\npdo 1\nbmswake 120 5\nchglisten 5\nsleepconn 0\nchgctl 0 0 0 0 0 0 0 10 5\nblepin 654321\n"), "boot delay, passkey defaults");
     CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nquiet 0\npdo 0\nbmswake 0 30\nchglisten 8\nsleepconn 1\n") == 0 && !c2.quiet &&
           !c2.use_pdo && c2.bms_wake_s == 0 && c2.chg_check_min == 30 && c2.chg_listen_s == 8 && c2.sleep_conn,
           "quiet, bmswake, chglisten, sleepconn");
@@ -882,6 +882,16 @@ static void test_config(void)
     CHECK(c.bms_kbit == 500 && c.bms_base == 0 && strstr(txt, "bms 500 0x00000000\n"), "bms defaults");
     CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nbms 250 0x00112230\n") == 0 && c2.bms_kbit == 250 && c2.bms_base == 0x112230,
           "bms line");
+    /* charger control: defaults, a round trip, bad values */
+    CHECK(c.chg_bus == 0 && c.chg_spoof_a_da == 10 && c.chg_on_values == 5 && strstr(txt, "chgctl 0 0 0 0 0 0 0 10 5\n"),
+          "charger control defaults");
+    skipped = gen4_cfg_from_text(&c2, "gen4link 1\nchgctl 1 576 250 30 3500 1 0 20 4\n");
+    CHECK(skipped == 0 && c2.chg_bus == 1 && c2.chg_v_dv == 576 && c2.chg_a_da == 250 && c2.chg_low_a_da == 30 &&
+          c2.chg_low_mv == 3500 && c2.chg_spoof && c2.chg_spoof_v_dv == 0 && c2.chg_spoof_a_da == 20 && c2.chg_on_values == 4,
+          "chgctl read");
+    CHECK(gen4_cfg_to_text(&c2, txt2, sizeof(txt2)) && strstr(txt2, "chgctl 1 576 250 30 3500 1 0 20 4\n"), "chgctl written");
+    skipped = gen4_cfg_from_text(&c2, "gen4link 1\nchgctl 2 576 250 30 3500 1 0 20 4\nchgctl 1 576 250\n");
+    CHECK(skipped == 2 && c2.chg_bus == 0, "chgctl bad bus / too short skipped: %d", skipped);
     skipped = gen4_cfg_from_text(&c2, "gen4link 1\nbootdelay 601\nblepin 12345\nblepin 1234567\nblepin 12a456\nblepin off\n");
     CHECK(skipped == 5 && c2.boot_delay_s == 10 && c2.ble_passkey == 654321, "bad values (and PIN off) skipped: %d", skipped);
 

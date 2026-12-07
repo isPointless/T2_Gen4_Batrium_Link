@@ -117,10 +117,13 @@ function renderBattery() {
         const on = (x) => (x & 0x01 ? 'on' : 'off');
         html = kv([
             ['Critical', b.ctrl[0] & 0x01 ? 'OK' + (b.ctrl[0] & 0x04 ? ' (precharge)' : '') : 'NOT OK', b.ctrl[0] & 0x01 ? '' : 'bad'],
-            ['Charge', on(b.ctrl[1]) + (b.ctrl[1] & 0x04 ? ', limited' : ''), b.ctrl[1] & 0x04 ? 'warn' : ''],
+            ['Charge relay (bit 0)', on(b.ctrl[1]) + (b.ctrl[1] & 0x04 ? ', limited' : ''), b.ctrl[1] & 0x04 ? 'warn' : ''],
             ['Discharge', on(b.ctrl[2]) + (b.ctrl[2] & 0x04 ? ', limited' : ''), b.ctrl[2] & 0x04 ? 'warn' : ''],
             ['Heating', on(b.ctrl[3])], ['Cooling', on(b.ctrl[4])],
             ['Balancing', (b.ctrl[5] & 0x01 ? 'cells in bypass' : 'no') + (b.ctrl[5] & 0x02 ? ', temp. relief' : '')],
+            /* as received, for working out what the Batrium means (critical, charge, discharge, heat, cool, balancing) */
+            ['Raw', b.ctrl.slice(0, 6).join('  \u00B7  ')],
+            ['Charge byte', `${b.ctrl[1]}: ${chargeOnByT2(b) ? 'charging on' : 'off'} for the T2 link\u2019s charger control`],
         ].concat(has2(0x10) ? [['Full in', b.minToFull + ' min'], ['Empty in', b.minToEmpty + ' min']] : []));
     }
     lastFlagsHtml = setHtml($('#bat-flags'), html, lastFlagsHtml);
@@ -134,6 +137,8 @@ function renderBattery() {
     ].concat(vicOn(b) ? [['12 V charger', `${VIC_STATE[b.vicState] || b.vicState}${b.vicError ? ', error ' + b.vicError : ''}`],
         ['12 V output', `${Number.isFinite(b.vicV) ? b.vicV.toFixed(2) : '--'} V  ${Number.isFinite(b.vicA) ? b.vicA.toFixed(1) : '--'} A` +
             (b.vicTemp !== 127 ? `  ${b.vicTemp} \u00B0C` : '')]] : []));
+    if (b && (b.ctlFlags & CTL.BUS_B)) html += kv(chargerControlRows(b));
+    else if (b && (b.ctlFlags & CTL.TEST)) html += kv([['Spoof test', 'sending the made-up charger status (Advanced \u2192 Charger control)', 'warn']]);
     lastChgHtml = setHtml($('#bat-chg'), html, lastChgHtml);
 
     const ver = (v) => `${v >> 8}.${String(v & 0xFF).padStart(2, '0')}`;
@@ -144,4 +149,25 @@ function renderBattery() {
     else html = kv([['Protocol', 'WatchMon CAN v1.4']].concat(has2(0x08) ? [['Shunt', b.shuntTemp + ' °C']] : [],
         has2(0x40) ? [['Supply', b.supplyV.toFixed(2) + ' V'], ['Ambient', b.ambientTemp + ' °C']] : []));
     lastDevHtml = setHtml($('#bat-dev'), html, lastDevHtml);
+}
+
+/* charger control (the charger on CAN B, commanded by the T2 link): block 4 of the BMS message */
+const CTL = { BUS_B: 0x01, ALLOWED: 0x02, ON: 0x04, LOW: 0x08, SPOOF: 0x10, BATRIUM: 0x20, TEST: 0x40 };
+const CTL_WHY = ['', 'no charge flags or command from the Batrium', 'the Batrium\u2019s charge flags say off',
+    'no charge voltage / current set', 'the Batrium\u2019s command says stop'];
+/* the T2 link's rule for the charge flags byte (setting chgon, bit n = value n) */
+function chargeOnByT2(b) {
+    const on = linkState === 'up' && link.settings && link.settings.chgon !== undefined ? link.settings.chgon : 5;
+    return b.ctrl[1] < 8 && ((on >> b.ctrl[1]) & 1) === 1;
+}
+function chargerControlRows(b) {
+    const f = b.ctlFlags;
+    return [
+        ['Charger on', 'CAN B: the T2 link commands it'],
+        ['T2 link says', f & CTL.ON ? `charge ${b.ctlV.toFixed(1)} V  ${b.ctlA.toFixed(1)} A${f & CTL.LOW ? ' (low current)' : ''}` : 'stop',
+            f & CTL.ON ? '' : 'warn'],
+        ['From', f & CTL.BATRIUM ? 'the Batrium\u2019s own charger command' : 'the settings (Advanced \u2192 Charger control)'],
+        ['Batrium allows', f & CTL.ALLOWED ? 'yes' : 'no'],
+        ['Made-up status', f & CTL.TEST ? 'test running' : f & CTL.SPOOF ? 'sending (until the charger charges)' : 'no', f & CTL.TEST ? 'warn' : ''],
+    ].concat(b.ctlWhy ? [['Not charging', CTL_WHY[b.ctlWhy] || String(b.ctlWhy), 'warn']] : []);
 }

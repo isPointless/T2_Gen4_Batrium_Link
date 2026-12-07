@@ -208,6 +208,16 @@ static const app_setting_t s_settings[] = {
     { GP_SET_VIC_KEY1,       "vickey1",   "12 V charger (Victron) key, bytes 4-7", 0, 0xFFFFFFFFu, false, false },
     { GP_SET_VIC_KEY2,       "vickey2",   "12 V charger (Victron) key, bytes 8-11", 0, 0xFFFFFFFFu, false, false },
     { GP_SET_VIC_KEY3,       "vickey3",   "12 V charger (Victron) key, bytes 12-15", 0, 0xFFFFFFFFu, false, false },
+    /* charger control (components/batrium/chgctl.h) */
+    { GP_SET_CHG_BUS,        "chgbus",    "the charger's bus: 0 = CAN A (with the Batrium; listen only), 1 = CAN B (with the thrusters; the T2 link commands it, no charger-check wake-ups)", 0, 1, false, false },
+    { GP_SET_CHG_V,          "chgv",      "charge voltage, 0.1 V, when the Batrium sends no command (0 = not set: no charging)", 1, 10000, true, false },
+    { GP_SET_CHG_A,          "chga",      "charge current, 0.1 A (0 = not set)", 1, 3000, true, false },
+    { GP_SET_CHG_LOW_A,      "chglowa",   "low-current mode: current, 0.1 A (0 = off)", 1, 3000, true, false },
+    { GP_SET_CHG_LOW_MV,     "chglowmv",  "low-current mode from this highest cell voltage on, mV (0 = off)", 2000, 5000, true, false },
+    { GP_SET_SPOOF,          "spoof",     "tell the Batrium a charger runs until it does (only while its flags say charging is on)", 0, 1, false, false },
+    { GP_SET_SPOOF_V,        "spoofv",    "that status's voltage, 0.1 V (0 = the shunt's voltage)", 1, 10000, true, false },
+    { GP_SET_SPOOF_A,        "spoofa",    "that status's current, 0.1 A", 1, 3000, false, false },
+    { GP_SET_CHG_ON,         "chgon",     "Batrium charge flag values meaning charging is on, bit n = value n (5 = values 0 and 2)", 1, 255, false, false },
 };
 #define N_SETTINGS (sizeof(s_settings) / sizeof(s_settings[0]))
 
@@ -250,6 +260,15 @@ uint32_t app_setting_get(uint8_t id)
         const uint8_t *k = &g_cfg.vic_key[4 * (id - GP_SET_VIC_KEY0)];
         return (uint32_t)k[0] << 24 | (uint32_t)k[1] << 16 | (uint32_t)k[2] << 8 | k[3];
     }
+    case GP_SET_CHG_BUS:        return g_cfg.chg_bus;
+    case GP_SET_CHG_V:          return g_cfg.chg_v_dv;
+    case GP_SET_CHG_A:          return g_cfg.chg_a_da;
+    case GP_SET_CHG_LOW_A:      return g_cfg.chg_low_a_da;
+    case GP_SET_CHG_LOW_MV:     return g_cfg.chg_low_mv;
+    case GP_SET_SPOOF:          return g_cfg.chg_spoof ? 1 : 0;
+    case GP_SET_SPOOF_V:        return g_cfg.chg_spoof_v_dv;
+    case GP_SET_SPOOF_A:        return g_cfg.chg_spoof_a_da;
+    case GP_SET_CHG_ON:         return g_cfg.chg_on_values;
     default:                    return 0;
     }
 }
@@ -294,6 +313,15 @@ uint8_t app_setting_set(uint8_t id, uint32_t v)
         bms_victron_key(g_cfg.vic_key);
         break;
     }
+    case GP_SET_CHG_BUS:        g_cfg.chg_bus = (uint8_t)v; break;
+    case GP_SET_CHG_V:          g_cfg.chg_v_dv = (uint16_t)v; break;
+    case GP_SET_CHG_A:          g_cfg.chg_a_da = (uint16_t)v; break;
+    case GP_SET_CHG_LOW_A:      g_cfg.chg_low_a_da = (uint16_t)v; break;
+    case GP_SET_CHG_LOW_MV:     g_cfg.chg_low_mv = (uint16_t)v; break;
+    case GP_SET_SPOOF:          g_cfg.chg_spoof = v != 0; break;
+    case GP_SET_SPOOF_V:        g_cfg.chg_spoof_v_dv = (uint16_t)v; break;
+    case GP_SET_SPOOF_A:        g_cfg.chg_spoof_a_da = (uint16_t)v; break;
+    case GP_SET_CHG_ON:         g_cfg.chg_on_values = (uint8_t)v; break;
     default:                    return GP_E_SETTING;
     }
     if (!app_cfg_save()) return GP_E_STORAGE;
@@ -472,7 +500,9 @@ static void ble_check(uint32_t t)
  *
  * Wake-up sources: the thruster bus always; the battery bus when it is quiet now
  * (bmswake > 0); otherwise the timer every chgcheck min, to listen for the charger (the
- * Batrium talks all the time, so its bus can't be the wake-up then). */
+ * Batrium talks all the time, so its bus can't be the wake-up then). With the charger on
+ * CAN B (chgbus 1) its own messages wake the T2 link on that bus: no timer wake-ups, and
+ * awake as long as it talks (the T2 link commands it). */
 #define COLD_AWAKE_MS (5u * 60u * 1000u)          /* awake after power-up (not after a wake-up) */
 
 static void sleep_check(uint32_t t)
@@ -482,7 +512,7 @@ static void sleep_check(uint32_t t)
     /* freshly powered: time to connect the app and set things up */
     if (g_wake == POWER_WAKE_COLD && t - g_t_boot < COLD_AWAKE_MS) return;
     tc_charger_t c;
-    if (g_cfg.chg_check_min && bms_charger(&c)) return;
+    if ((g_cfg.chg_check_min || bms_charger_on_b()) && bms_charger(&c)) return;
     if (g_wake == POWER_WAKE_TIMER && !g_ble_on) {
         if (t - g_t_boot < g_cfg.chg_listen_s * 1000u) return;      /* charger check: nothing heard */
     } else {
@@ -494,7 +524,8 @@ static void sleep_check(uint32_t t)
     }
 
     int a_gpio = g_cfg.bms_wake_s && !bms_bus_active(3000) ? SPICAN_INT_GPIO : -1;
-    uint32_t timer_s = a_gpio < 0 ? g_cfg.chg_check_min * 60u : 0;
+    uint32_t check_s = bms_charger_on_b() ? 0 : g_cfg.chg_check_min * 60u;   /* charger on CAN B: it wakes us */
+    uint32_t timer_s = a_gpio < 0 ? check_s : 0;
     char line[96];
     snprintf(line, sizeof(line), "Z,%" PRIu32 ",SLEEP,wake on CAN B%s%s", t, a_gpio >= 0 ? " + CAN A" : "",
              timer_s ? " + charger check" : "");
@@ -503,7 +534,7 @@ static void sleep_check(uint32_t t)
     vTaskDelay(pdMS_TO_TICKS(300));                     /* let the out task and BLE send it */
     if (!bms_sleep(a_gpio >= 0)) {                      /* no CAN A controller: it can't wake us */
         a_gpio = -1;
-        timer_s = g_cfg.chg_check_min * 60u;
+        timer_s = check_s;
     }
     can_twai_stop();
     power_deep_sleep(g_can.tx_gpio, g_can.rx_gpio, a_gpio, timer_s);
@@ -544,12 +575,18 @@ static void can_task(void *arg)
             uint32_t tr = g_bus.can->now_ms(NULL);
             busload_frame(&g_load, &f, false, tr);
             gen4_bus_on_frame(&g_bus, &f);
+            if (f.ext) bms_on_bus_b_frame(&f);           /* the charger, when it is on CAN B */
             for (int i = 0; i < 32 && can_twai_receive(&f, 0) == CAN_IF_OK; i++) {
                 busload_frame(&g_load, &f, false, tr);
                 gen4_bus_on_frame(&g_bus, &f);
+                if (f.ext) bms_on_bus_b_frame(&f);
             }
         }
         gen4_bus_tick(&g_bus);
+        {
+            can_frame_t c;                               /* the charger's command (charger on CAN B) */
+            while (bms_charger_tx(&c)) if (can_twai_send_charger(&c) == CAN_IF_OK) busload_frame(&g_load, &c, true, g_bus.can->now_ms(NULL));
+        }
 
         uint32_t t = g_bus.can->now_ms(NULL);
         busload_tick(&g_load, t);
@@ -1118,7 +1155,9 @@ static int cmd_sleep(int argc, char **argv)
     printf("deep sleep %s, after %" PRIu32 " s without a thruster-bus frame%s%s\n", g_cfg.sleep_on ? "on" : "off",
            g_cfg.sleep_idle_s, power_usb_connected() ? " (never while USB is connected)" : "",
            g_cfg.sleep_conn ? "" : "; not while an app is connected");
-    if (g_cfg.chg_check_min)
+    if (bms_charger_on_b())
+        printf("charger on CAN B: its messages wake the T2 link, no charger-check wake-ups; awake while it is heard\n");
+    else if (g_cfg.chg_check_min)
         printf("charger check: asleep, wake every %" PRIu32 " min and listen %" PRIu32 " s; awake while the charger is heard\n",
                g_cfg.chg_check_min, g_cfg.chg_listen_s);
     else printf("charger check off (chgcheck 0)\n");
@@ -1160,6 +1199,32 @@ static void print_charger(void)
     if (c.cmd_frames)
         printf("BMS->chg max %.1f V  %.1f A, %s (%" PRIu32 " ms ago)\n", (double)c.max_v, (double)c.max_a,
                c.control ? "stop" : "charge", t - c.t_cmd_ms);
+}
+
+static void print_chgctl(void)
+{
+    static const char *why[] = { "", "no Batrium flags / command", "Batrium: charging off", "voltage / current not set",
+                                 "Batrium's command: stop" };
+    if (!bms_charger_on_b()) { printf("charger control: off (charger on CAN A, listen only; chgbus 1 = on CAN B)\n"); return; }
+    chgctl_t k;
+    bms_chgctl(&k);
+    printf("charger control (charger on CAN B): %s%s%s, command %.1f V %.1f A%s\n", k.on ? "CHARGE" : "STOP",
+           k.low ? ", low current" : "", k.spoofing ? ", spoofing" : k.pausing ? ", spoof paused" : "",
+           (double)k.cmd_v, (double)k.cmd_a, k.from_batrium ? " (Batrium's)" : " (settings)");
+    printf("  Batrium charge flags %u (on values 0x%02X): charging %s; sent %" PRIu32 " commands, %" PRIu32 " spoofs, %" PRIu32 " forwarded\n",
+           k.charge_flags, g_cfg.chg_on_values, k.allowed ? "allowed" : "not allowed", k.sent_b, k.sent_spoof, k.sent_fwd);
+    if (k.why && k.why < 5) printf("  not charging: %s\n", why[k.why]);
+}
+
+static int cmd_chgtest(int argc, char **argv)
+{
+    uint32_t s = 30;
+    if (argc >= 2 && !parse_u32(argv[1], &s)) { printf("usage: chgtest [seconds, 0 = stop]\n"); return 1; }
+    char why[48] = "";
+    uint8_t st = bms_charger_test(s, why, sizeof(why));
+    if (st != GP_OK) printf("not started: %s\n", why);
+    else printf(s ? "spoof test: the made-up charger status on CAN A for %" PRIu32 " s\n" : "spoof test stopped\n", s);
+    return st == GP_OK ? 0 : 1;
 }
 
 static int cmd_pdo(int argc, char **argv)
@@ -1208,6 +1273,7 @@ static int cmd_bms(int argc, char **argv)
     printf(", %" PRIu32 " Batrium frames (%" PRIu32 " on the bus), %" PRIu32 " overflows, REC %u\n", b.frames,
            bms_bus_frames(), spican_overflows(), spican_rx_errors());
     print_charger();
+    print_chgctl();
     {
         victron_ac_t v;
         uint32_t age;
@@ -1253,6 +1319,12 @@ static int cmd_ble(int argc, char **argv)
     }
     printf("BLE: %s, %d client(s) connected, pairing with passkey required\n",
            g_ble_on ? ble_link_name() : "off until there is traffic", ble_link_connections());
+    if (g_ble_on) {
+        int fails; uint32_t locked;
+        ble_link_pairing(&fails, &locked);
+        if (locked) printf("pairing refused for another %" PRIu32 " s after 3 wrong passkeys (a restart clears it)\n", locked);
+        else if (fails) printf("%d wrong passkey(s) in a row (3 lock pairing for 10 min)\n", fails);
+    }
     printf("usage: ble pin <6 digits>   (saved, restarts, forgets all pairings)\n");
     return 0;
 }
@@ -1290,6 +1362,7 @@ static void register_commands(void)
         { .command = "pdo",     .help = "pdo [on|off]: the controllers' transmit PDOs (read, seen) / use them (saved)", .func = cmd_pdo },
         { .command = "busload", .help = "busload [reset]: thruster bus load per kind of traffic",         .func = cmd_busload },
         { .command = "bms",     .help = "bms: battery bus: Batrium and charger state",                    .func = cmd_bms },
+        { .command = "chgtest", .help = "chgtest [s]: spoof test, the made-up charger status on CAN A (0 = stop)", .func = cmd_chgtest },
         { .command = "ble",     .help = "ble | ble pin <6 digits>: BLE state / pairing passkey (saved, restarts)", .func = cmd_ble },
         { .command = "config",  .help = "config | config save | config reset",                         .func = cmd_config },
         { .command = "status",  .help = "nodes, settings and CAN state",                                .func = cmd_status },

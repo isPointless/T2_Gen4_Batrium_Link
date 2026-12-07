@@ -9,15 +9,23 @@ async function showInfo(lon, lat) {
     const net = await loadWaterNet().catch(() => null);
     if (!net) return;
     const bi = net.nearestBridge([lon, lat], 25);
-    if (bi >= 0) info = { bridge: bi };
-    else {
+    if (bi >= 0) {
+        info = { bridge: bi };
+        highlight({ points: [[net.bridges[bi].lon, net.bridges[bi].lat]] });
+    } else {
         const w = net.waterwayAt([lon, lat], 40);
-        if (!w) { info = null; renderInfo(); return; }
+        if (!w) { info = null; highlight(null); renderInfo(); return; }
         info = { water: w };
+        highlight({ lines: w.edges.map((k) => net.shapes[k]) });
         BoatMap.fitBounds(...w.bounds);
     }
     renderInfo();
 }
+/* the selected waterway / bridge on the map (MapController.setHighlight); null = none */
+function highlight(h) {
+    if (HAS_MAP && BoatMap.setHighlight) BoatMap.setHighlight(h ? JSON.stringify(h) : '');
+}
+
 function renderInfo() {
     const box = $('#infopanel');
     box.hidden = !info || planner;
@@ -37,6 +45,7 @@ function renderInfo() {
         html = `<h3>BRIDGE</h3><h2>${esc(b.name || 'Bridge')}</h2>` + kv2([['Number', b.ref], ...os.map(opening), ['Source', src],
             ['Clearance above', level ? level : b.src === 'fis' ? 'the reference level of the waterway' : ''],
             ['Your boat', fits === undefined ? '' : fits ? `does not fit (${ISSUE_TEXT[fits.kind]} ${fits.limit} m)` : 'fits, as far as known']]) +
+            (b.movable && b.info ? bridgeService(b) : '') +
             `<p class="note">Not the live water level: higher water means less room. Your own clearance for the fixed passage ` +
             `(kept on this tablet, used by the route planner; replaces the data's, or adds a fixed passage beside an opening bridge):</p>` +
             `<div class="btns"><input class="num" id="clr-in" inputmode="decimal" placeholder="m" value="${mine ? waterNet.overrides.get(b.key) : ''}">` +
@@ -44,7 +53,8 @@ function renderInfo() {
     } else {
         const w = info.water;
         html = `<h3>WATERWAY</h3><h2>${esc(w.name || 'unnamed waterway')}</h2>` + kv2([
-            ['Length', fmtKm(w.length)], ['Class (CEMT)', w.cemt], ['Speed limit', w.maxspeed ? `${w.maxspeed}${/^\d+([.,]\d+)?$/.test(w.maxspeed) ? ' km/h' : ''}` : ''],
+            ['Length', fmtKm(w.length)], ['Class (CEMT)', w.cemt], ['Speed limit', w.maxspeed ? `${w.maxspeed}${/^\d+([.,]\d+)?$/.test(w.maxspeed) ? ' km/h' : ''}` +
+                (w.speedRule ? ` (${w.speedRule} rule; not in the map data)` : '') : ''],
             ['Width', w.width ? `${w.width} m` : ''], ['Depth', w.depth ? `${w.depth} m` : ''], ['Height limit', w.height ? `${w.height} m` : ''],
             ['Draft limit', w.maxdraft ? `${w.maxdraft} m` : ''], ['One-way', w.oneway ? 'yes, partly or all' : ''], ['Bridges', String(w.bridges)]]) +
             '<p class="note">From OpenStreetMap (and Rijkswaterstaat for bridges). Empty rows: not known.</p>';
@@ -55,7 +65,7 @@ function renderInfo() {
 function infoClick(e) {
     const b = e.target.closest('button[data-info]');
     if (!b) return;
-    if (b.dataset.info === 'close') { info = null; renderInfo(); BoatMap.follow(); return; }
+    if (b.dataset.info === 'close') { info = null; highlight(null); renderInfo(); BoatMap.follow(); return; }
     const br = waterNet && info && info.bridge !== undefined ? waterNet.bridges[info.bridge] : null;
     if (!br) return;
     if (b.dataset.info === 'setclr') {
@@ -68,8 +78,13 @@ function infoClick(e) {
     if (planner) computePlan();
 }
 
+/* planner: a tap is a pin on the nearest waterway (the same snapping as the route); only
+ * without a waterway network where the tap was */
 async function mapTapped(lon, lat) {
     if (!planner) { showInfo(lon, lat); return; }
+    const net = await loadWaterNet().catch(() => null);
+    const sn = net ? net.snap([lon, lat]) : null;
+    if (sn) [lon, lat] = sn.point;
     pins.push([lon, lat]);
     drawPlan();
     renderPlanner();
@@ -130,3 +145,32 @@ window.App = {
         else if (screen !== 'home') show('home');                  /* also from the map */
     },
 };
+
+/* ---- how an opening bridge is operated (Rijkswaterstaat FIS): phone, VHF, the authority,
+ * today's hours, whether it is operated now, notes */
+const HOW = { '': '', GEEN: 'no service', VERZ: 'on request', ZELF: 'self-service', BVAF: 'request in advance',
+    KONV: 'in convoys', OPEN: 'left open' };
+const hhmm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function bridgeService(b) {
+    const i = b.info, now = new Date(), h = waterNet.hoursOn(b, now);
+    const howText = (r) => (r.how in HOW ? HOW[r.how] : `FIS code ${r.how}`);
+    let today = '', state = '';
+    if (h && !h.period) today = 'no service in this period of the year';
+    else if (h) {
+        /* each window with how and its own note (e.g. "Spitsstremmingen": rush-hour closures) */
+        today = h.rules.length ? h.rules.map((r) => `${hhmm(r.from)}\u2013${hhmm(r.to)}${r.how ? ' (' + howText(r) + ')' : ''}` +
+            `${r.note ? ' \u2014 ' + r.note : ''}`).join('\n') : 'no service today';
+        const m = now.getHours() * 60 + now.getMinutes();
+        const cur = h.rules.find((r) => m >= r.from && m < r.to);
+        const next = h.rules.find((r) => r.from > m && r.how !== 'GEEN');
+        state = cur && cur.how !== 'GEEN' ? `operated now${cur.how ? ' (' + howText(cur) + ')' : ''}, until ${hhmm(cur.to)}` +
+            (cur.note ? ` \u2014 note: ${cur.note}` : '')
+            : `not operated now${next ? ', next from ' + hhmm(next.from) : ' (no more today)'}`;
+    }
+    const notes = [i.note, h && h.note].filter((x, k, all) => x && all.indexOf(x) === k);
+    return '<div class="kv">' + [['Operated', i.remote ? 'remotely' : ''], ['Phone', i.phone], ['VHF', i.vhf.length ? 'channel ' + i.vhf.join(', ') : ''],
+        ['Authority', [i.authority, i.authorityPhone].filter(Boolean).join(', ')], ['Today', today], ['Now', state]]
+        .filter((r) => r[1]).map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join('') + '</div>' +
+        (notes.length ? `<p class="note">${notes.map(esc).join('<br>')}</p>` : '') +
+        '<p class="note">Operating times from Rijkswaterstaat (FIS): check them before you go; holidays and works change them.</p>';
+}

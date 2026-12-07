@@ -10,6 +10,7 @@ const HAS_MAP = !!(window.BoatMap && BoatMap.show);
 let mapCards = [];
 window.MAP = {
     onTap(lon, lat) { mapTapped(lon, lat); },
+    onWake() { lastTouch = Date.now(); if (asleep) wake(); else if (dimmed) undim(); },     /* a touch on the dimmed map */
     onFollow(on) { mapFollowing = on; renderMapBtn(); },
     onState(json) {
         let st = {};

@@ -12,6 +12,7 @@
  * Everything TWAI-specific is in this one file.
  */
 #include "gen4_safety.h"
+#include "tc_charger.h"
 #include "can_twai.h"
 
 #include <stdio.h>
@@ -92,12 +93,9 @@ static bool on_state_change(twai_node_handle_t h, const twai_state_change_event_
 
 /* ------------------------------------------------------------------ can_if */
 
-/* non-blocking: a full transmit queue is reported as busy, the core retries */
-static int tw_send(void *ctx, const can_frame_t *f)
+/* the frame to the driver (checked by the callers) */
+static int tw_put(const can_frame_t *f)
 {
-    (void)ctx;
-    if (!s_running) return CAN_IF_ERROR;
-    if (!gen4_tx_allowed(f)) return CAN_IF_ERROR;   /* gen4_safety.h: SDO reads and listed writes only */
     twai_frame_t *t = &s_tx[s_tx_next];
     uint8_t *b = s_txbuf[s_tx_next];
     uint8_t dlc = f->dlc > 8 ? 8 : f->dlc;
@@ -118,6 +116,22 @@ static int tw_send(void *ctx, const can_frame_t *f)
     }
     if (e == ESP_ERR_TIMEOUT) return CAN_IF_BUSY;
     return CAN_IF_ERROR;                          /* bus-off, invalid state */
+}
+
+/* non-blocking: a full transmit queue is reported as busy, the core retries */
+static int tw_send(void *ctx, const can_frame_t *f)
+{
+    (void)ctx;
+    if (!s_running) return CAN_IF_ERROR;
+    if (!gen4_tx_allowed(f)) return CAN_IF_ERROR;   /* gen4_safety.h: SDO reads and listed writes only */
+    return tw_put(f);
+}
+
+int can_twai_send_charger(const can_frame_t *f)
+{
+    if (!s_running) return CAN_IF_ERROR;
+    if (!tc_tx_ok_charger_bus(f)) return CAN_IF_ERROR;   /* the TC command frame, nothing else */
+    return tw_put(f);
 }
 
 static uint32_t tw_now_ms(void *ctx)

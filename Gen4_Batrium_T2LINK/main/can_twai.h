@@ -32,5 +32,10 @@ void            can_twai_service(void);
 /* One-line driver state. */
 void            can_twai_describe(char *buf, size_t len);
 
+/* The charger's command (charger on CAN B, chgctl.h), CAN task only. Sends exactly the TC
+ * command frame (tc_tx_ok_charger_bus) and nothing else: it doesn't go through
+ * gen4_tx_allowed(), which stays the only way to the controllers. CAN_IF_OK / BUSY / ERROR. */
+int             can_twai_send_charger(const can_frame_t *f);
+
 /* Called for every frame handed to the driver for sending (CAN task). NULL: none. */
 extern void (*can_twai_on_tx)(const can_frame_t *f);

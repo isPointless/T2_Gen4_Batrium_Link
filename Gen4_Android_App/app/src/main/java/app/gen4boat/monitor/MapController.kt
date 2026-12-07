@@ -104,9 +104,14 @@ class MapController(
     fun setArea(x: Float, y: Float, w: Float, h: Float) = main.post {
         val d = act.resources.displayMetrics.density
         area = RectF(x * d, y * d, (x + w) * d, (y + h) * d)
-        // keep the boat in the middle of the visible part (the cards cover the right side)
-        map?.setPadding(0, area.top.toInt(), (root.width - area.right).toInt().coerceAtLeast(0), 0)
+        // the boat and everything shown go in the middle of the visible part (the header covers
+        // the top, the cards or the side panel the right side)
+        map?.let { m -> m.cameraPosition = CameraPosition.Builder(m.cameraPosition).padding(inset()).build() }
     }
+
+    /** the parts of the map view the page covers, px: left, top, right, bottom (camera padding) */
+    private fun inset(): DoubleArray = doubleArrayOf(area.left.toDouble().coerceAtLeast(0.0), area.top.toDouble(),
+        (root.width - area.right).toDouble().coerceAtLeast(0.0), (root.height - area.bottom).toDouble().coerceAtLeast(0.0))
 
     /** rectangles (CSS px, JSON [[x,y,w,h],...]) in the map area that belong to the page: its buttons */
     @JavascriptInterface
@@ -148,6 +153,41 @@ class MapController(
         drawAlt()
     }
     private var altJson = ""
+
+    /** what a tap selected (info panel): JSON {"lines": [[[lon, lat], ...], ...], "points": [[lon, lat], ...]};
+     *  "" = nothing. A waterway's stretches as a wide translucent band, a bridge as a ring. */
+    @JavascriptInterface
+    fun setHighlight(json: String) = main.post {
+        hlJson = json
+        drawHighlight()
+    }
+    private var hlJson = ""
+
+    /** battery saver: the screen is dimmed; the next touch only revives it (MAP.onWake) */
+    @JavascriptInterface
+    fun setDimmed(on: Boolean) { dimmed = on }
+    @Volatile private var dimmed = false
+    private var swallow = false
+    private fun drawHighlight() {
+        val s = style ?: return
+        val src = s.getSourceAs<GeoJsonSource>("hl") ?: return
+        val feats = mutableListOf<Feature>()
+        if (hlJson.isNotEmpty()) {
+            val o = JSONObject(hlJson)
+            val lines = o.optJSONArray("lines")
+            if (lines != null) for (k in 0 until lines.length()) {
+                val a = lines.getJSONArray(k)
+                val pts = (0 until a.length()).map { i -> val p = a.getJSONArray(i); Point.fromLngLat(p.getDouble(0), p.getDouble(1)) }
+                if (pts.size >= 2) feats.add(Feature.fromGeometry(LineString.fromLngLats(pts)))
+            }
+            val points = o.optJSONArray("points")
+            if (points != null) for (k in 0 until points.length()) {
+                val p = points.getJSONArray(k)
+                feats.add(Feature.fromGeometry(Point.fromLngLat(p.getDouble(0), p.getDouble(1))))
+            }
+        }
+        src.setGeoJson(FeatureCollection.fromFeatures(feats))
+    }
     private fun drawAlt() {
         val src = style?.getSourceAs<GeoJsonSource>("route-alt") ?: return
         val a = if (altJson.isEmpty()) org.json.JSONArray() else org.json.JSONArray(altJson)
@@ -203,7 +243,8 @@ class MapController(
     fun showSpot(lon: Double, lat: Double) = main.post {
         following = false
         call("onFollow", "false")
-        map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), 16.0), 600)
+        val pos = CameraPosition.Builder().target(LatLng(lat, lon)).zoom(16.0).padding(inset()).build()
+        map?.animateCamera(CameraUpdateFactory.newCameraPosition(pos), 600)
     }
 
     /** show an area (e.g. a whole waterway): stops following the boat */
@@ -212,7 +253,9 @@ class MapController(
         following = false
         call("onFollow", "false")
         val b = org.maplibre.android.geometry.LatLngBounds.Builder().include(LatLng(south, west)).include(LatLng(north, east)).build()
-        map?.animateCamera(CameraUpdateFactory.newLatLngBounds(b, 80), 700)
+        val p = inset()
+        val m = (40 * act.resources.displayMetrics.density).toInt()          // margin around it
+        map?.animateCamera(CameraUpdateFactory.newLatLngBounds(b, p[0].toInt() + m, p[1].toInt() + m, p[2].toInt() + m, p[3].toInt() + m), 700)
     }
 
     /** map turned with the course (true) or north up (false) */
@@ -262,6 +305,12 @@ class MapController(
         // touches in the page's map area go to the map, the rest to the page
         web.setOnTouchListener { _, ev ->
             if (!shown) return@setOnTouchListener false
+            // battery saver, dimmed: the whole gesture only revives the screen (the page brightens)
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN && dimmed) { dimmed = false; swallow = true; call("onWake", ""); }
+            if (swallow) {
+                if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) swallow = false
+                return@setOnTouchListener true
+            }
             if (ev.actionMasked == MotionEvent.ACTION_DOWN)
                 routing = area.contains(ev.x, ev.y) && holes.none { it.contains(ev.x, ev.y) }
             val r = routing
@@ -311,10 +360,19 @@ class MapController(
             boatIcon?.let { s.addImage("boat", it) }
             s.addSource(GeoJsonSource("me"))
             s.addSource(GeoJsonSource("course"))
+            s.addSource(GeoJsonSource("hl"))
             s.addSource(GeoJsonSource("route-alt"))
             s.addSource(GeoJsonSource("route"))
             s.addSource(GeoJsonSource("dest"))
             s.addSource(GeoJsonSource("pins"))
+            s.addLayer(LineLayer("hl-line", "hl").withProperties(
+                PropertyFactory.lineColor("#FFE066"), PropertyFactory.lineWidth(14f), PropertyFactory.lineOpacity(0.5f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)).withFilter(
+                Expression.eq(Expression.geometryType(), Expression.literal("LineString"))))
+            s.addLayer(org.maplibre.android.style.layers.CircleLayer("hl-point", "hl").withProperties(
+                PropertyFactory.circleRadius(18f), PropertyFactory.circleColor("#FFE066"), PropertyFactory.circleOpacity(0.3f),
+                PropertyFactory.circleStrokeColor("#FFE066"), PropertyFactory.circleStrokeWidth(4f)).withFilter(
+                Expression.eq(Expression.geometryType(), Expression.literal("Point"))))
             s.addLayer(LineLayer("route-alt", "route-alt").withProperties(
                 PropertyFactory.lineColor("#8a96a0"), PropertyFactory.lineWidth(5f), PropertyFactory.lineOpacity(0.85f),
                 PropertyFactory.lineDasharray(arrayOf(1.5f, 1f)),
@@ -350,6 +408,7 @@ class MapController(
             drawRoute()
             drawPins()
             drawAlt()
+            drawHighlight()
             applyLayers()
         }
     }
@@ -387,7 +446,7 @@ class MapController(
         val m = map ?: return
         val pos = CameraPosition.Builder().target(LatLng(p[0], p[1]))
             .zoom(if (jump) maxOf(m.cameraPosition.zoom, 14.0) else m.cameraPosition.zoom)
-            .bearing(if (courseUp) p[3] else 0.0).build()
+            .bearing(if (courseUp) p[3] else 0.0).padding(inset()).build()
         if (jump) m.cameraPosition = pos else m.easeCamera(CameraUpdateFactory.newCameraPosition(pos), 900)
     }
 

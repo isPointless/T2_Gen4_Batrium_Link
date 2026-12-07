@@ -1,7 +1,8 @@
 /*
- * tc_charger.h -- TC (Tiecheng) HK-M series charger (sold as Elcon / TC chargers) on
- * the battery CAN bus: decoding of its standard protocol "1000" (TC HK-M series
- * document, section 7). Receive only.
+ * tc_charger.h -- TC (Tiecheng) HK-M series charger (sold as Elcon / TC chargers):
+ * its standard protocol "1000" (TC HK-M series document, section 7). Decoding, and
+ * encoding for charger control (chgctl.h): the command to the charger, and the
+ * charger's status as passed on (or made up) for the Batrium.
  *
  *   0x1806E5F4  BMS -> charger, every 1 s: max voltage, max current (u16 big-endian,
  *               0.1 V / 0.1 A), control (0 = charge, 1 = stop)
@@ -49,6 +50,18 @@ bool tc_status_alive(const tc_charger_t *c, uint32_t now_ms, uint32_t max_age_ms
 bool tc_command_alive(const tc_charger_t *c, uint32_t now_ms, uint32_t max_age_ms);
 /* Charging now: status heard, no fault bit, current above 0.2 A */
 bool tc_charging(const tc_charger_t *c, uint32_t now_ms, uint32_t max_age_ms);
+
+/* Frames (extended, 8 bytes): the command (control 0 = charge, 1 = stop) and a status */
+void tc_encode_command(can_frame_t *f, float max_v, float max_a, uint8_t control);
+void tc_encode_status(can_frame_t *f, float out_v, float out_a, uint8_t status);
+
+/* The only frames the T2 link may send for the charger, one per bus (checked by the
+ * senders, whatever code built the frame):
+ *   battery bus (CAN A, the Batrium):  the charger's status, 0x18FF50E5
+ *   charger bus when that is CAN B:    the command, 0x1806E5F4 (the Gen4s use 11-bit
+ *                                      identifiers only; gen4_safety.h is not widened) */
+bool tc_tx_ok_battery_bus(const can_frame_t *f);
+bool tc_tx_ok_charger_bus(const can_frame_t *f);
 
 #ifdef __cplusplus
 }

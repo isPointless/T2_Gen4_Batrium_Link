@@ -1,6 +1,6 @@
 /*
  * ble.js -- the native Bluetooth LE bridge (BleBridge.kt, `Native`) as a gen4link.js
- * transport: open(onFragment, onClose), write(fragment), close(), reopen().
+ * transport: open(onFragment, onClose), write(fragment), close().
  *
  * BleBridge calls window.BLE.onState / onData / onWrite / onScan.
  */
@@ -37,8 +37,6 @@ class AndroidTransport {
             Native.connect(this.address);
         });
     }
-
-    reopen() { return this.open(this.onFragment, this.onClose); }
 
     write(frag) {
         return new Promise((resolve, reject) => {
@@ -87,6 +85,9 @@ window.BLE = {
         if (AndroidTransport.current) AndroidTransport.current.state(s);
         for (const f of this.stateListeners) f(s);
     },
+    /* pairing: the stored PIN didn't work twice; the page asks for it (Native.setPin) */
+    onPinNeeded(address) { for (const f of this.pinListeners) f(address); },
+    pinListeners: new Set(),
     onData(b64) { if (AndroidTransport.current) AndroidTransport.current.data(b64decode(b64)); },
     onWrite(id, ok, code) { if (AndroidTransport.current) AndroidTransport.current.written(id, ok, code); },
     onScan(json) { const d = JSON.parse(json); for (const f of this.scanListeners) f(d); },

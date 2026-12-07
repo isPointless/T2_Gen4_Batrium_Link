@@ -219,6 +219,15 @@ The same settings as the console, with the same ranges. Each is saved at once.
 | 18 | chglisten | 5 | 2–120 | charger check: listen this many s, then sleep again unless the charger or the thrusters were heard |
 | 19 | sleepconn | 0 | 0–1 | 1 = deep sleep also while a client is connected |
 | 21–24 | vickey0–vickey3 | 0 | 32 bits each | the 12 V charger's (Victron) Instant Readout key, 16 bytes, bytes 0–3 … 12–15 big-endian; all 0 = off |
+| 25 | chgbus | 0 | 0–1 | the TC charger's bus: 0 = CAN A (with the Batrium; listen only), 1 = CAN B (with the Gen4s; the device commands it, no charger-check wake-ups) |
+| 26 | chgv | 0 | 0, 1–10000 | charge voltage, 0.1 V, when the Batrium sends no TC command; 0 = not set (no charging) |
+| 27 | chga | 0 | 0, 1–3000 | charge current, 0.1 A; 0 = not set |
+| 28 | chglowa | 0 | 0, 1–3000 | low-current mode current, 0.1 A; 0 = off |
+| 29 | chglowmv | 0 | 0, 2000–5000 | low-current mode from this highest cell voltage on, mV; 0 = off |
+| 30 | spoof | 0 | 0–1 | 1 = a made-up charger status on CAN A until the charger charges (only while the Batrium's charge flags say on) |
+| 31 | spoofv | 0 | 0, 1–10000 | its voltage, 0.1 V; 0 = the shunt's voltage |
+| 32 | spoofa | 10 | 1–3000 | its current, 0.1 A |
+| 33 | chgon | 5 | 1–255 | the Batrium charge flag values meaning "charging on", bit n = value n (5: values 0 and 2) |
 | 20 | blepin | 654321 | 0–999999 | BLE pairing passkey (6 digits; always required); the device restarts (status 9) and forgets all pairings |
 
 A client can only read and change the passkey once it is connected, i.e. paired when a
@@ -292,3 +301,28 @@ only when all 16 bytes are there):
 
 The T2 link reads the charger's Instant Readout advertisements (Bluetooth LE, receive only,
 AES-128-CTR with the key of settings 21–24), only while the TC charger is heard.
+
+## BMS message: the charger control block (since 1.3.4)
+
+Appended after the 12 V charger block, 11 bytes; absent from older devices:
+
+| Bytes | Field | Meaning |
+|---|---|---|
+| 1 | ctl_flags | 0x01 the charger is on CAN B (commanded); 0x02 the Batrium allows charging; 0x04 commanding charge; 0x08 low-current mode; 0x10 sending a made-up status to the Batrium; 0x20 the command comes from the Batrium's own TC command |
+| 1 | ctl_why | why it doesn't charge: 0 charging (or charger on CAN A), 1 no Batrium flags or command, 2 the Batrium's flags say off, 3 no voltage / current set, 4 the Batrium's command says stop |
+| 1 | ctl_charge_flags | the Batrium's charge control flags byte, raw |
+| 4 | ctl_v | the commanded voltage, float32 |
+| 4 | ctl_a | the commanded current, float32 (0 while stopped) |
+
+0x40 in ctl_flags: a spoof test is running (request 0x97).
+
+See settings 25–33 and `shared/components/batrium/include/chgctl.h`.
+
+## Request 0x97: spoof test (since 1.3.4)
+
+`[0x97, request id, u32 seconds]`: 1–60 s (more is cut to 60), 0 = stop. The made-up charger
+status (settings 31–32) goes to the Batrium on CAN A every second, to see whether it closes its
+"remote charger running" relay (it only does when charging is allowed). Whenever no charger is
+heard on either bus, whatever the charger bus setting or the Batrium's flags (also a Batrium in
+its Elcon profile); it ends early when a charger is heard. Otherwise BUSY (6) with the reason as
+the result's text.

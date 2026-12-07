@@ -370,6 +370,9 @@ static uint8_t execute(const gp_msg_t *q)
         reply(&m);
         return GP_OK;
 
+    case GP_REQ_CHG_TEST:
+        return bms_charger_test(q->u.req.value, s_why, sizeof(s_why));
+
     case GP_REQ_OTA_BEGIN:
         return ota_begin(s_conn, q->u.req.value, s_why, sizeof(s_why));
     case GP_REQ_OTA_DATA:

@@ -311,10 +311,12 @@ function startNav() {
     renderNav();
     BoatMap.follow();
     renderMapBtn();
+    gpsStart();                                         /* also with the battery saver on */
 }
 
 function stopNav() {
     nav = null;
+    if (cfg.saver) gpsStop();
     if (courseUp) { courseUp = false; applyMapPrefs(); }
     drawPlan();
     renderNav();

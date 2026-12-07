@@ -15,6 +15,7 @@
   <div id="chip" class="chip" hidden></div>
   <div id="link"><span id="link-dot"></span><span id="link-text">Starting…</span></div>
   <div id="gps-ind" hidden title="GPS"></div>
+  <button id="btn-saver" class="hbtn" aria-label="Battery saver" title="Battery saver: GPS off, the screen dims after 30 s">ECO</button>
   <div id="tab-bat" hidden title="Tablet battery"><span class="cell"><span class="lvl"></span></span><span class="pct"></span></div>
   <div id="clock"></div>
   <button id="btn-map" class="hbtn" hidden aria-label="Map">MAP</button>
@@ -176,7 +177,21 @@
         <div id="t2-adv"></div>
         <div class="saverow"><span class="note" id="t2-adv-msg"></span><button class="btn primary" id="t2-adv-save" disabled>Save on the T2 link</button></div>
         <div class="set"><label>Poll all signals afresh</label><button class="btn" id="btn-monreset">&#x21BB; Reset</button></div>
-        <div class="set"><label>Battery CAN</label><span id="set-bms" class="val"></span></div>
+        <div class="set"><label>CAN A (battery)</label><span id="set-bms" class="val"></span></div>
+
+        <h3>CHARGER CONTROL</h3>
+        <p class="note">CAN A is the battery bus (the Batrium, 500 kbit/s); CAN B is the thrusters’ bus (the Gen4s, 250 kbit/s).
+          With the TC charger on CAN B, the T2 link commands it and passes its status on to the Batrium: for a Batrium whose
+          "remote charger running" relay only closes once a charger reports a current. Battery → Status and Charger show
+          what it does.</p>
+        <div id="t2-chg"></div>
+        <div class="saverow"><span class="note" id="t2-chg-msg"></span><button class="btn primary" id="t2-chg-save" disabled>Save on the T2 link</button></div>
+        <div class="set"><label>Test: tell the Batrium a charger runs<small>with no charger connected: the made-up charger status
+          (voltage and current above) on CAN A for 30 s. Does the Batrium close its "remote charger running" relay? It only does so when
+          charging is allowed. Works with the charger on either bus, also with the Batrium in its Elcon profile. Watch the contactor and
+          the line below. Stops when a charger is heard.</small></label>
+          <div class="ctl"><button class="btn" id="btn-chgtest">Test 30 s</button></div></div>
+        <p class="note" id="chgtest-msg"></p>
       </div>
 
       <!-- ---------------- updates, kiosk, about -->

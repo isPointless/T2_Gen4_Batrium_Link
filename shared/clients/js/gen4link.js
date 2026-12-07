@@ -11,15 +11,14 @@
  *
  * A transport moves fragments. WebBluetoothTransport is included; a native app's
  * BLE plugin only needs an object with:
- *   open(onFragment(Uint8Array), onClose())  -> Promise
+ *   open(onFragment(Uint8Array), onClose())  -> Promise   (also again after a lost connection)
  *   write(fragment: Uint8Array)              -> Promise   (write with response)
  *   close()                                  -> Promise
- *   reopen()                                 -> Promise   (optional: reconnect)
  *
  *   import { Gen4Link, WebBluetoothTransport } from './gen4link.js';
  *   const link = new Gen4Link(await WebBluetoothTransport.request());
  *   link.on('values', (node, values) => ...);
- *   await link.connect();                       // fetches everything
+ *   await link.connect();                       // connects (keeps trying), fetches everything
  *   await link.addNode(1);
  *   await link.setSignal(1, 'rpm', 20);
  */
@@ -42,7 +41,7 @@ export const REQ = {
     NODE_ADD: 0x86, NODE_DEL: 0x87, SIG_SET: 0x88, SIG_DEL: 0x89, SIG_CLEAR: 0x8A,
     SET: 0x8B, MON_RESET: 0x8C, FAULTS: 0x8D, RESYNC: 0x8E, SUBSCRIBE: 0x8F,
     BMS: 0x90, VIEW: 0x91, VIEW_END: 0x92,
-    OTA_BEGIN: 0x93, OTA_DATA: 0x94, OTA_END: 0x95, OTA_ABORT: 0x96,
+    OTA_BEGIN: 0x93, OTA_DATA: 0x94, OTA_END: 0x95, OTA_ABORT: 0x96, CHG_TEST: 0x97,
 };
 export const OTA_CHUNK_MAX = 960;
 
@@ -59,6 +58,8 @@ export const SETTING = {
     faultlist: 8, sleep: 9, sleepidle: 10, bootdelay: 11, bmskbit: 12, bmsbase: 13,
     quiet: 14, bmswake: 15, chgcheck: 16, pdo: 17, chglisten: 18, sleepconn: 19, blepin: 20,
     vickey0: 21, vickey1: 22, vickey2: 23, vickey3: 24,
+    /* charger control (since 1.3.4) */
+    chgbus: 25, chgv: 26, chga: 27, chglowa: 28, chglowmv: 29, spoof: 30, spoofv: 31, spoofa: 32, chgon: 33,
 };
 const SETTING_NAME = Object.fromEntries(Object.entries(SETTING).map(([k, v]) => [v, k]));
 
@@ -180,6 +181,9 @@ export function encode(m) {
         if (m.vicFlags !== undefined) {
             w.u8(m.vicFlags); w.u32(m.vicAgeMs || 0); w.u8(m.vicState || 0); w.u8(m.vicError || 0);
             w.f32(m.vicV || 0); w.f32(m.vicA || 0); w.u8((m.vicTemp === undefined ? 127 : m.vicTemp) & 0xFF);
+            if (m.ctlFlags !== undefined) {
+                w.u8(m.ctlFlags); w.u8(m.ctlWhy || 0); w.u8(m.ctlChargeFlags || 0); w.f32(m.ctlV || 0); w.f32(m.ctlA || 0);
+            }
         }
         break;
     case MSG.SETTINGS:
@@ -216,7 +220,7 @@ export function encode(m) {
         w.u8(m.reqId); break;
     case REQ.VIEW_END:
         w.u8(m.reqId); w.u8(m.node); break;
-    case REQ.OTA_BEGIN:
+    case REQ.OTA_BEGIN: case REQ.CHG_TEST:
         w.u8(m.reqId); w.u32(m.value); break;
     case REQ.OTA_DATA:
         if (m.data.length > OTA_CHUNK_MAX) throw new Error('OTA chunk too large');
@@ -291,6 +295,10 @@ export function decode(bytes) {
             m.vicFlags = r.u8(); m.vicAgeMs = r.u32(); m.vicState = r.u8(); m.vicError = r.u8();
             m.vicV = r.f32(); m.vicA = r.f32(); m.vicTemp = r.i8();
         } else m.vicFlags = 0;
+        /* appended block 4 (charger control), 11 bytes, since 1.3.4 */
+        if (r.left() >= 11) {
+            m.ctlFlags = r.u8(); m.ctlWhy = r.u8(); m.ctlChargeFlags = r.u8(); m.ctlV = r.f32(); m.ctlA = r.f32();
+        } else Object.assign(m, { ctlFlags: 0, ctlWhy: 0, ctlChargeFlags: 0, ctlV: 0, ctlA: 0 });
         return m;
     }
     case MSG.SETTINGS: {
@@ -334,7 +342,7 @@ export function decode(bytes) {
         return { type, reqId: r.u8() };
     case REQ.VIEW_END:
         return { type, reqId: r.u8(), node: r.u8() };
-    case REQ.OTA_BEGIN:
+    case REQ.OTA_BEGIN: case REQ.CHG_TEST:
         return { type, reqId: r.u8(), value: r.u32() };
     case REQ.OTA_DATA: {
         const m = { type, reqId: r.u8(), offset: r.u32() };
@@ -419,21 +427,22 @@ export class WebBluetoothTransport {
     async open(onFragment, onClose) {
         this.onFragment = onFragment;
         this.onClose = onClose;
-        if (!this.listening) {
+        if (!this.listening) {                 /* once: the handlers call whatever open() set last */
             this.device.addEventListener('gattserverdisconnected', () => this.onClose && this.onClose());
+            this.onValue = (e) => {
+                const v = e.target.value;
+                this.onFragment(new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice());
+            };
             this.listening = true;
         }
         const server = await this.device.gatt.connect();
         const svc = await server.getPrimaryService(UUID.service);
         this.req = await svc.getCharacteristic(UUID.request);
+        if (this.evt) this.evt.removeEventListener('characteristicvaluechanged', this.onValue);
         this.evt = await svc.getCharacteristic(UUID.event);
-        this.evt.addEventListener('characteristicvaluechanged', (e) => {
-            const v = e.target.value;
-            this.onFragment(new Uint8Array(v.buffer, v.byteOffset, v.byteLength).slice());
-        });
+        this.evt.addEventListener('characteristicvaluechanged', this.onValue);   /* one listener, however often opened */
         await this.evt.startNotifications();
     }
-    reopen() { return this.open(this.onFragment, this.onClose); }
     async write(frag) {
         if (this.req.writeValueWithResponse) await this.req.writeValueWithResponse(frag);
         else await this.req.writeValue(frag);
@@ -469,7 +478,9 @@ export class Gen4Error extends Error {
 export class Gen4Link {
     constructor(transport, options = {}) {
         this.transport = transport;
-        this.options = { timeoutMs: 5000, autoReconnect: true, reconnectMs: 2000, ...options };
+        /* firstTimeoutMs: the first request after (re)connecting is the first write, which may
+         * have the system pair first (someone types the PIN): it gets that long */
+        this.options = { timeoutMs: 5000, firstTimeoutMs: 60000, autoReconnect: true, reconnectMs: 2000, ...options };
         this.handlers = {};
         this.reasm = new Reassembler();
         this.frag = new Fragmenter();
@@ -477,6 +488,8 @@ export class Gen4Link {
         this.pending = null;            /* { id, resolve, reject, timer } */
         this.queue = Promise.resolve();
         this.connected = false;
+        this.connecting = null;         /* the connect loop while it runs (one at a time) */
+        this.closed = false;
         this.reset();
     }
 
@@ -499,17 +512,36 @@ export class Gen4Link {
         }
     }
 
-    /** Open the transport and load everything: info, catalog, settings, nodes, selection. */
-    async connect() {
-        await this.transport.open((f) => this.onFragment(f), () => this.onClose());
-        this.connected = true;
-        this.reasm = new Reassembler();
-        await this.sync();
-        this.emit('connect');
+    /** Connect and load everything (info, catalog, settings, nodes, selection). With
+     *  autoReconnect (default) it keeps trying until connected, and connects again whenever
+     *  the connection is lost: one loop for both, never two attempts at once (two would close
+     *  each other's connection, and a pairing in progress with it). After a failed attempt:
+     *  'retry' (error). Resolves when connected; rejects without autoReconnect, or on close(). */
+    connect() {
+        if (this.connecting) return this.connecting;
+        this.connecting = (async () => {
+            for (;;) {
+                if (this.closed) throw new Error('closed');
+                try {
+                    await this.transport.open((f) => this.onFragment(f), () => this.onClose());
+                    this.connected = true;
+                    this.reasm = new Reassembler();
+                    await this.sync();
+                    this.emit('connect');
+                    return;
+                } catch (e) {
+                    this.connected = false;
+                    if (!this.options.autoReconnect || this.closed) throw e;
+                    this.emit('retry', e);
+                    await new Promise((r) => setTimeout(r, this.options.reconnectMs));
+                }
+            }
+        })().finally(() => { this.connecting = null; });
+        return this.connecting;
     }
 
     async sync() {
-        await this.refreshInfo();
+        await this.request({ type: REQ.INFO }, this.options.firstTimeoutMs);     /* may wait for pairing */
         await this.refreshCatalog();
         await this.refreshSettings();
         await this.refreshNodes();
@@ -517,30 +549,17 @@ export class Gen4Link {
     }
 
     async close() {
-        this.options.autoReconnect = false;
+        this.closed = true;
         await this.transport.close();
     }
 
+    /* the transport lost the connection: a running connect loop notices (its request fails),
+     * otherwise a new one starts */
     onClose() {
         this.connected = false;
         if (this.pending) { clearTimeout(this.pending.timer); this.pending.reject(new Error('disconnected')); this.pending = null; }
         this.emit('disconnect');
-        if (this.options.autoReconnect && this.transport.reopen) this.reconnect();
-    }
-
-    async reconnect() {
-        while (this.options.autoReconnect && !this.connected) {
-            await new Promise((r) => setTimeout(r, this.options.reconnectMs));
-            try {
-                await this.transport.reopen();
-                this.connected = true;
-                this.reasm = new Reassembler();
-                await this.sync();
-                this.emit('connect');
-            } catch (e) {
-                this.connected = false;
-            }
-        }
+        if (this.options.autoReconnect && !this.closed && !this.connecting) this.connect().catch(() => {});
     }
 
     onFragment(frag) {
@@ -601,6 +620,8 @@ export class Gen4Link {
     resetPolling(node = 0)      { return this.request({ type: REQ.MON_RESET, node }); }
     subscribe(mask = SUB.ALL)   { return this.request({ type: REQ.SUBSCRIBE, mask }); }
     refreshBms()                { return this.request({ type: REQ.BMS }); }
+    /** the made-up charger status to the Batrium for s seconds (0 = stop, at most 60) */
+    chargerTest(s)              { return this.request({ type: REQ.CHG_TEST, value: s }); }
     /** Poll only these signals of a node for now (e.g. a details screen): [[key|sig, periodMs], ...].
      *  Not saved; ends with endView(), or when this client disconnects. [] pauses the node. */
     setView(node, list)         { return this.request({ type: REQ.VIEW, node, signals: list.map(([s, p]) => ({ sig: this.sig(s), periodMs: p })) }); }

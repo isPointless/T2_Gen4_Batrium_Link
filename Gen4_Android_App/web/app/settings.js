@@ -50,16 +50,16 @@ function busEstimate(cards) {
 
 const T2_BASIC = [
     { n: 'sleep', label: 'Sleep when the thrusters are off', opts: [[1, 'On'], [0, 'Off']] },
-    { n: 'sleepidle', label: '… after the thruster bus is quiet for', opts: [[30, '30 s'], [60, '1 min'], [300, '5 min'], [900, '15 min']] },
+    { n: 'sleepidle', label: '… after the thruster bus (CAN B) is quiet for', opts: [[30, '30 s'], [60, '1 min'], [300, '5 min'], [900, '15 min']] },
     { n: 'sleepconn', label: 'Sleep also while this app is connected', opts: [[0, 'No'], [1, 'Yes']] },
     { n: 'chgcheck', label: 'Asleep: look for the shore charger every', sub: 'awake while the charger is on, to read the battery',
-      opts: [[0, 'Never'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [15, '15 min']] },
-    { n: 'chglisten', label: '… listening for', sub: 'the charger reports every second', opts: [[3, '3 s'], [5, '5 s'], [10, '10 s'], [25, '25 s']] },
+      opts: [[0, 'Never'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [15, '15 min']], off: chargerOnB },
+    { n: 'chglisten', label: '… listening for', sub: 'the charger reports every second', opts: [[3, '3 s'], [5, '5 s'], [10, '10 s'], [25, '25 s']], off: chargerOnB },
 ];
 const KBIT = [[125, '125'], [250, '250'], [500, '500'], [1000, '1000']];
 const T2_ADV = [
-    { n: 'can', label: 'Thruster CAN bit rate, kbit/s', sub: 'restarts the T2 link', opts: KBIT, restart: true },
-    { n: 'bmskbit', label: 'Battery CAN bit rate, kbit/s', sub: 'Batrium and charger share it; restarts the T2 link', opts: KBIT, restart: true },
+    { n: 'can', label: 'CAN B (thrusters) bit rate, kbit/s', sub: 'the Gen4 controllers; the TC charger too when it is on CAN B. Restarts the T2 link', opts: KBIT, restart: true },
+    { n: 'bmskbit', label: 'CAN A (battery) bit rate, kbit/s', sub: 'the Batrium, and the charger when it is on CAN A. Restarts the T2 link', opts: KBIT, restart: true },
     { n: 'bmsbase', label: 'Batrium base address', sub: 'hex; 0 = find it; restarts the T2 link', hex: true, restart: true },
     { n: 'pdo', label: 'Values from the controllers\u2019 PDOs', sub: 'reads which TPDOs are enabled when a controller comes online; values that arrive in PDOs are not polled',
       opts: [[1, 'On'], [0, 'Off']] },
@@ -75,6 +75,34 @@ const T2_ADV = [
     { n: 'faultlist', label: 'Read the fault list when a controller comes online', opts: [[1, 'On'], [0, 'Off']] },
     { n: 'vickey', key: true, label: '12 V charger (Victron Blue Smart): Instant Readout key',
       sub: 'VictronConnect \u2192 charger \u2192 \u2699 \u2192 Product info \u2192 Instant readout via Bluetooth: on, Show encryption data. Empty = off. Read only while the TC charger is on' },
+];
+
+/* the charger on CAN B (saved on the T2 link): no charger-check wake-ups, its messages wake it */
+function chargerOnB() {
+    return linkState === 'up' && link.settings && link.settings.chgbus === 1
+        ? 'Not used: the charger is on CAN B (settings \u2192 Advanced \u2192 Charger control): its messages wake the T2 link, no periodic wake-ups' : '';
+}
+
+/* charger control (the T2 link commands the charger on CAN B; firmware chgctl.h). Values in
+ * the T2 link's units (0.1 V, 0.1 A, mV); scale shows them in V and A. */
+const onB = (f) => (f.shown('chgbus') === 1 ? '' : 'only with the charger on CAN B');
+const T2_CHG = [
+    { n: 'chgbus', label: 'The TC charger is connected to',
+      sub: 'CAN A: with the Batrium; the T2 link only listens. CAN B: with the thrusters; the T2 link commands the charger (it charges ' +
+           'while the Batrium\u2019s charge flags say so), passes the charger\u2019s status on to the Batrium on CAN A, and doesn\u2019t need ' +
+           'periodic wake-ups to find it',
+      opts: [[0, 'CAN A (Batrium)'], [1, 'CAN B (thrusters)']] },
+    { n: 'chgv', label: 'Charge voltage', sub: 'V; used when the Batrium sends no charger command of its own', scale: 0.1, dec: 1, num: [1, 10000], zero: 'not set', off: onB },
+    { n: 'chga', label: 'Charge current', sub: 'A', scale: 0.1, dec: 1, num: [1, 3000], zero: 'not set', off: onB },
+    { n: 'chglowmv', label: 'Low current from this highest cell voltage', sub: 'mV; the current drops before the Batrium\u2019s cutoff opens the contactor, and stays low until charging stops',
+      num: [2000, 5000], zero: 'off', off: onB },
+    { n: 'chglowa', label: '\u2026 low current', sub: 'A', scale: 0.1, dec: 1, num: [1, 3000], zero: 'off', off: onB },
+    { n: 'spoof', label: 'Tell the Batrium a charger runs', sub: 'a made-up charger status on CAN A so its "remote charger running" relay closes; only while its charge flags say ' +
+      'charging is on, until the charger really charges (at most 1 min, then 1 min pause)', opts: [[1, 'On'], [0, 'Off']], off: onB },
+    { n: 'spoofv', label: '\u2026 its voltage', sub: 'V; empty = the shunt\u2019s voltage', scale: 0.1, dec: 1, num: [1, 10000], zero: 'shunt voltage', off: onB },
+    { n: 'spoofa', label: '\u2026 its current', sub: 'A', scale: 0.1, dec: 1, num: [1, 3000], off: onB },
+    { n: 'chgon', label: 'Charge flag values that mean "charging on"', sub: 'the Batrium\u2019s charge control flags byte (Battery \u2192 Status shows it raw); others mean off',
+      bits: 8, off: onB },
 ];
 
 class T2Form {
@@ -105,6 +133,11 @@ class T2Form {
     click(e) {
         const b = e.target.closest('button[data-n]');
         if (!b || b.disabled) return;
+        if (b.dataset.bit !== undefined) {                /* a value in a bit set: toggle, never none */
+            const x = (this.shown(b.dataset.n) || 0) ^ (1 << +b.dataset.bit);
+            if (x) this.mark(b.dataset.n, x);
+            return;
+        }
         this.mark(b.dataset.n, +b.dataset.v);
     }
     change(e) {
@@ -118,10 +151,13 @@ class T2Form {
             this.mark(row.n, t || '0'.repeat(32));
             return;
         }
-        if (row.hex) v = parseInt(inp.value.replace(/^0x/i, ''), 16);
+        const sc = row.scale || 1, show = (x) => String(+(x * sc).toFixed(row.dec || 0));
+        if (row.zero && inp.value.trim() === '') v = 0;                        /* empty: off / not set / auto */
+        else if (row.hex) v = parseInt(inp.value.replace(/^0x/i, ''), 16);
+        else if (row.scale) v = Math.round(parseFloat(inp.value.replace(',', '.')) / sc);
         else v = parseInt(inp.value, 10);
-        if (Number.isNaN(v) || (row.num && (v < row.num[0] || v > row.num[1]))) {
-            this.status.set(row.n, ['err', row.num ? `${row.num[0]}–${row.num[1]}` : 'not a number']);
+        if (Number.isNaN(v) || (row.num && !(row.zero && v === 0) && (v < row.num[0] || v > row.num[1]))) {
+            this.status.set(row.n, ['err', row.num ? `${show(row.num[0])}\u2013${show(row.num[1])}${row.zero ? ', or empty' : ''}` : 'not a number']);
             this.render();
             return;
         }
@@ -131,9 +167,15 @@ class T2Form {
         const up = linkState === 'up' && link.settings;
         let html = '';
         for (const r of this.rows) {
-            const v = this.shown(r.n), dis = up ? '' : ' disabled';
+            const v = this.shown(r.n), offWhy = up && r.off ? r.off(this) : '', dis = up && !offWhy ? '' : ' disabled';
             let ctl;
-            if (r.opts) {
+            if (r.bits) {
+                ctl = `<div class="seg">${Array.from({ length: r.bits }, (_, k) => `<button data-n="${r.n}" data-bit="${k}" ` +
+                    `class="${v !== undefined && (v >> k) & 1 ? 'on' : ''}"${dis}>${k}</button>`).join('')}</div>`;
+            } else if (r.scale || r.zero) {
+                const sc = r.scale || 1, txt = v === undefined || (r.zero && v === 0) ? '' : String(+(v * sc).toFixed(r.dec || 0));
+                ctl = `<input class="num" data-n="${r.n}" inputmode="decimal" placeholder="${esc(r.zero || '')}" value="${txt}"${dis}>`;
+            } else if (r.opts) {
                 ctl = `<div class="seg">${r.opts.map(([x, t]) => `<button data-n="${r.n}" data-v="${x}" class="${v === x ? 'on' : ''}"${dis}>${esc(t)}</button>`).join('')}` +
                     (v !== undefined && !r.opts.some(([x]) => x === v) ? `<button class="on" disabled>${esc(String(v))}</button>` : '') + '</div>';
             } else if (r.key) {
@@ -145,7 +187,8 @@ class T2Form {
                 ctl = `<input class="num" data-n="${r.n}" inputmode="numeric" value="${v === undefined ? '' : v}"${dis}>`;
             }
             const st = this.status.get(r.n) || (this.pending.has(r.n) ? ['pend', 'not saved yet'] : null);
-            html += `<div class="set${this.pending.has(r.n) ? ' changed' : ''}"><label>${esc(r.label)}${r.sub ? `<small>${esc(r.sub)}</small>` : ''}</label>` +
+            html += `<div class="set${this.pending.has(r.n) ? ' changed' : ''}${offWhy ? ' off' : ''}"><label>${esc(r.label)}` +
+                `${r.sub || offWhy ? `<small>${esc(offWhy || r.sub)}</small>` : ''}</label>` +
                 `<div class="ctl">${st ? `<span class="${st[0]}">${esc(st[1])}</span>` : ''}${ctl}</div></div>`;
         }
         this.box.innerHTML = html;
@@ -205,6 +248,7 @@ class T2Form {
 }
 const formBasic = new T2Form($('#t2-basic'), T2_BASIC, $('#t2-basic-save'), $('#t2-basic-msg'));
 const formAdv = new T2Form($('#t2-adv'), T2_ADV, $('#t2-adv-save'), $('#t2-adv-msg'));
+const formChg = new T2Form($('#t2-chg'), T2_CHG, $('#t2-chg-save'), $('#t2-chg-msg'));
 
 /* ---------------------------------------------------------------- settings: display (cards)
  * Edited as a draft; Save keeps it on the tablet and, in the app, adds the controllers
@@ -400,7 +444,7 @@ function showTab(name) {
     $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
     $$('.tab').forEach((t) => { t.hidden = t.id !== 'tab-' + name; });
     if (name === 'basic') formBasic.render();
-    if (name === 'advanced') { formAdv.render(); renderDirs(); }
+    if (name === 'advanced') { formAdv.render(); formChg.render(); renderDirs(); }
     if (name === 'display') { $('#set-name').value = cfg.boatName; renderCardList(); }
     if (name === 'system') renderUpdates();
     if (name === 'maps') renderNavSettings();
@@ -466,7 +510,40 @@ function renderDirs() {
 }
 
 /* the parts that change while the settings are open (the forms are drawn on demand) */
+/* the spoof test (Advanced -> Charger control): start / stop, and what the Batrium shows meanwhile */
+async function chargerTest() {
+    if (linkState !== 'up') return ask('Not connected', 'Connect to the T2 link first.', { no: false });
+    const running = link.bms && (link.bms.ctlFlags & CTL.TEST);
+    if (!running && !await ask('Run the spoof test?', 'For 30 s the T2 link tells the Batrium that a charger is running ' +
+        '(the made-up charger status on CAN A). If charging is allowed, the Batrium may close its "remote charger running" relay ' +
+        'and with it the charge contactor.\n\nOnly with no charger connected. You can stop it any time with the same button.',
+    { yes: 'Run the test' })) return;
+    try {
+        await link.chargerTest(running ? 0 : 30);
+        toast(running ? 'Test stopped' : 'Test running: 30 s');
+    } catch (e) {
+        ask('Test not started', `The T2 link says: ${e.message}.\n\nThe test is for when no charger is connected. With a charger ` +
+            'connected, the spoof setting does this by itself (charger on CAN B).', { no: false });
+    }
+}
+function renderChargerTest() {
+    const b = linkState === 'up' ? link.bms : null, running = !!(b && (b.ctlFlags & CTL.TEST));
+    const btn = $('#btn-chgtest');
+    btn.disabled = linkState !== 'up';
+    btn.textContent = running ? 'Stop the test' : 'Test 30 s';
+    btn.classList.toggle('primary', running);
+    /* what the Batrium shows: its Native 2.0 bytes, or its own charger command (Elcon profile) */
+    const parts = [];
+    if (b && b.present) parts.push(`charge byte ${b.ctrl[1]} (relay bit ${b.ctrl[1] & 1 ? 'on' : 'off'}), critical byte ${b.ctrl[0]}`);
+    if (b && (b.chgFlags & CHG_FLAG.COMMAND)) parts.push(`its charger command: ${b.chgControl ? 'stop' : 'charge'} ` +
+        `${b.chgMaxV.toFixed(1)} V ${b.chgMaxA.toFixed(1)} A`);
+    const t = (parts.length ? 'Batrium now: ' + parts.join(' \u00B7 ') : running ? 'Sending; nothing heard from the Batrium.' : '') +
+        (running ? ' \u00B7 test running' : '');
+    if ($('#chgtest-msg').textContent !== t) $('#chgtest-msg').textContent = t;
+}
+
 function renderSettings() {
+    renderChargerTest();
     segSet('#set-pwr', cfg.pwr);
     segSet('#set-spd', cfg.spd);
     segSet('#set-bright', cfg.brightness);
@@ -535,6 +612,7 @@ function bindSettings() {
         draft = clone(cfg.cards);
         saveCfg(); renderDirs(); toast('Saved on this tablet');
     });
+    $('#btn-chgtest').onclick = chargerTest;
     $('#btn-monreset').onclick = () => {
         if (linkState !== 'up') return toast('Not connected to the T2 link');
         link.resetPolling().then(() => toast('Polling all signals afresh')).catch((e) => toast(e.message));

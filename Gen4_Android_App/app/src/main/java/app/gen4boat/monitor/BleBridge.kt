@@ -37,10 +37,12 @@ import java.util.UUID
  * here -> JavaScript:  window.BLE.onScan(json), .onState(json), .onData(base64),
  *                      .onWrite(id, ok)
  *
- * Pairing: a T2 link with a Bluetooth PIN (default 654321) only talks to a paired
- * device. When Android asks for the PIN, this answers with the stored one (setPin /
- * pin()), so no Android dialog is needed (it would be hidden in kiosk mode). If that
- * PIN is wrong, the next request in this session is left to Android's own dialog.
+ * Pairing: the T2 link only talks to a paired device (Bluetooth PIN, default 654321).
+ *  - The first write of an unpaired tablet is refused (status 5); Android then pairs. The
+ *    connection stays and the write waits for the pairing, then goes again (bondWait).
+ *  - Android asks for the PIN: this answers with the stored one (pin()), at most AUTO_TRIES
+ *    times per device (the T2 link locks pairing after 3 wrong ones); then the page asks the
+ *    user (onPinNeeded -> setPin). Android's own PIN dialog is not used: kiosk mode hides it.
  *
  * Android allows one GATT operation at a time; gen4link.js already waits for each
  * write before the next, and the connection set-up (MTU, services, notifications)
@@ -76,7 +78,11 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
     // ------------------------------------------------------------- pairing (Bluetooth PIN)
 
     private val prefs = ctx.getSharedPreferences("ble", Context.MODE_PRIVATE)
-    private val autoTried = mutableSetOf<String>()
+    /* automatic answers per device since the PIN was last set or a pairing succeeded: at
+     * most AUTO_TRIES (a wrong stored PIN shouldn't run into the T2 link's lockout of 3),
+     * then the page asks for the PIN (Android's own dialog can't show in kiosk mode) */
+    private val autoTried = mutableMapOf<String, Int>()
+    private val AUTO_TRIES = 2
 
     /** the PIN this app answers with when the T2 link asks for one */
     @JavascriptInterface
@@ -113,21 +119,62 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
             val variant = i.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, -1)
             Log.i(TAG, "pairing request, variant $variant")
             if (variant != BluetoothDevice.PAIRING_VARIANT_PIN && variant != 1 /* passkey */) return
-            if (!autoTried.add(dev.address)) {                  // ours was wrong: Android's dialog
-                report(state, "Bluetooth PIN not accepted: enter the T2 link's PIN")
+            val n = autoTried[dev.address] ?: 0
+            if (n >= AUTO_TRIES) {                              // the stored PIN seems wrong: ask
+                Log.w(TAG, "pairing: $n automatic answers failed, asking for the PIN")
+                call("onPinNeeded", JSONObject.quote(dev.address))
                 return
             }
+            autoTried[dev.address] = n + 1
             try {
-                dev.setPin(pin().toByteArray())
+                val p = pin()
+                val ok = dev.setPin(p.toByteArray())
+                Log.i(TAG, "pairing: answered with the stored PIN ****${p.takeLast(2)} ($ok)")
                 if (isOrderedBroadcast) abortBroadcast()
             } catch (e: Exception) { Log.w(TAG, "setPin: ${e.message}") }
         }
     }
 
+    /* A write refused for want of pairing (status 5 / 15): Android pairs (the PIN is answered
+     * above); the write waits for that and is then sent again. Disconnecting meanwhile would
+     * break the pairing off (the T2 link then times out), so the connection stays. */
+    private var bondWait = false
+    private val bonding = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            @Suppress("DEPRECATION")
+            val dev: BluetoothDevice = (if (Build.VERSION.SDK_INT >= 33)
+                i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+            else i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)) ?: return
+            if (dev.address != address || !bondWait) return
+            when (i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1)) {
+                BluetoothDevice.BOND_BONDED -> main.post {
+                    autoTried.remove(dev.address)
+                    Log.i(TAG, "paired with ${dev.address}: sending again")
+                    bondWait = false
+                    tries = 0
+                    attempt()
+                }
+                BluetoothDevice.BOND_NONE -> main.post {
+                    Log.w(TAG, "pairing with ${dev.address} failed")
+                    bondWait = false
+                    giveUp(5)
+                    report(state, "Bluetooth pairing failed: is the PIN right? (Settings \u2192 Basic \u2192 Bluetooth PIN; " +
+                        "after 3 wrong PINs the T2 link refuses pairing for 10 minutes)")
+                }
+            }
+        }
+    }
+
     init {
         val f = IntentFilter(BluetoothDevice.ACTION_PAIRING_REQUEST).apply { priority = IntentFilter.SYSTEM_HIGH_PRIORITY - 1 }
-        if (Build.VERSION.SDK_INT >= 33) ctx.registerReceiver(pairing, f, Context.RECEIVER_EXPORTED)
-        else ctx.registerReceiver(pairing, f)
+        val b = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) {
+            ctx.registerReceiver(pairing, f, Context.RECEIVER_EXPORTED)
+            ctx.registerReceiver(bonding, b, Context.RECEIVER_EXPORTED)
+        } else {
+            ctx.registerReceiver(pairing, f)
+            ctx.registerReceiver(bonding, b)
+        }
     }
 
     // ------------------------------------------------------------- to JS
@@ -208,6 +255,7 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
     fun state(): String = state
 
     private fun closeGatt() {
+        bondWait = false
         gatt?.let { try { it.disconnect(); it.close() } catch (_: Exception) {} }
         gatt = null
         reqChar = null
@@ -251,8 +299,26 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
     private fun retryOrFail(code: Int) {
         val id = pendingWrite
         if (id < 0) return
+        val dev = gatt?.device
+        if ((code == 5 || code == 15) && state == "open" && dev != null && dev.bondState != BluetoothDevice.BOND_BONDED) {
+            if (!bondWait) {                                    // not paired yet: pair, then send again
+                bondWait = true
+                Log.i(TAG, "write $id needs pairing (status $code): pairing")
+                if (dev.bondState == BluetoothDevice.BOND_NONE) dev.createBond()
+                main.postDelayed({
+                    if (bondWait && pendingWrite == id) { bondWait = false; giveUp(code); report(state, "Bluetooth pairing took too long") }
+                }, 45000)
+            }
+            return
+        }
         if (tries < 8 && state == "open") { main.postDelayed({ if (pendingWrite == id) attempt() }, 15L * tries); return }
         Log.w(TAG, "write $id failed: $code after $tries tries")
+        giveUp(code)
+    }
+
+    private fun giveUp(code: Int) {
+        val id = pendingWrite
+        if (id < 0) return
         pendingWrite = -1
         pendingData = null
         call("onWrite", "$id, false, $code")
@@ -336,5 +402,6 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
         stopScan()
         closeGatt()
         try { ctx.unregisterReceiver(pairing) } catch (_: Exception) {}
+        try { ctx.unregisterReceiver(bonding) } catch (_: Exception) {}
     }
 }

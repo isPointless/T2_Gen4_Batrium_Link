@@ -20,6 +20,13 @@
  *   chglisten 5          charger check: listen this many s
  *   sleepconn 0          1 = deep sleep also while an app is connected
  *   victron <32 hex>     12 V charger's Instant Readout key (VictronConnect); absent = off
+ *   chgctl 0 0 0 0 0 0 0 10 5
+ *                        charger control (components/batrium/chgctl.h): charger bus (0 = CAN A,
+ *                        listen only; 1 = CAN B, the T2 link commands it), charge voltage and
+ *                        current (0.1 V, 0.1 A; 0 = not set), low current (0.1 A) from this
+ *                        highest cell (mV) on (0 = off), spoof (1 = on), spoof voltage (0.1 V,
+ *                        0 = the shunt's) and current (0.1 A), charge flag values meaning "on"
+ *                        (bit n = value n)
  *   probe 2000           ms between probes of an absent configured node, 0 = never
  *   ident 6              identification attempts of a node that doesn't answer
  *   fails 3              failures in a row before a signal is suspended
@@ -75,6 +82,13 @@ typedef struct {
     uint32_t        chg_listen_s;    /* charger check: listen this long */
     bool            sleep_conn;      /* sleep also while an app is connected */
     uint8_t         vic_key[16];     /* Victron Instant Readout key (12 V charger); all zero = off */
+    /* charger control (chgctl.h) */
+    uint8_t         chg_bus;         /* 0 = CAN A (listen only), 1 = CAN B (commanded) */
+    uint16_t        chg_v_dv, chg_a_da;          /* charge command, 0.1 V / 0.1 A; 0 = not set */
+    uint16_t        chg_low_a_da, chg_low_mv;    /* low current from this highest cell on; 0 = off */
+    bool            chg_spoof;
+    uint16_t        chg_spoof_v_dv, chg_spoof_a_da;  /* 0 V = the shunt's voltage */
+    uint8_t         chg_on_values;   /* charge flag values meaning "charging on", bit n = value n */
     uint32_t        probe_ms;
     uint32_t        ident_tries;
     uint32_t        max_fails;

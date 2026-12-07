@@ -144,6 +144,8 @@ size_t gp_encode(const gp_msg_t *m, uint8_t *buf, size_t cap)
         gp_w_u8(&w, m->u.bms.vic_flags); gp_w_u32(&w, m->u.bms.vic_age_ms);
         gp_w_u8(&w, m->u.bms.vic_state); gp_w_u8(&w, m->u.bms.vic_error);
         gp_w_f32(&w, m->u.bms.vic_v); gp_w_f32(&w, m->u.bms.vic_a); gp_w_u8(&w, (uint8_t)m->u.bms.vic_temp);
+        gp_w_u8(&w, m->u.bms.ctl_flags); gp_w_u8(&w, m->u.bms.ctl_why); gp_w_u8(&w, m->u.bms.ctl_charge_flags);
+        gp_w_f32(&w, m->u.bms.ctl_v); gp_w_f32(&w, m->u.bms.ctl_a);
         break;
     case GP_SETTINGS:
         if (m->u.settings.n > GP_MAX_ITEMS) return 0;
@@ -206,7 +208,7 @@ size_t gp_encode(const gp_msg_t *m, uint8_t *buf, size_t cap)
     case GP_REQ_VIEW_END:
         gp_w_u8(&w, m->u.req.req_id); gp_w_u8(&w, m->u.req.node);
         break;
-    case GP_REQ_OTA_BEGIN:
+    case GP_REQ_OTA_BEGIN: case GP_REQ_CHG_TEST:
         gp_w_u8(&w, m->u.req.req_id); gp_w_u32(&w, m->u.req.value);
         break;
     case GP_REQ_OTA_DATA:
@@ -301,6 +303,10 @@ bool gp_decode(const uint8_t *msg, size_t len, gp_msg_t *m)
                 m->u.bms.vic_flags = r_u8(&r); m->u.bms.vic_age_ms = r_u32(&r);
                 m->u.bms.vic_state = r_u8(&r); m->u.bms.vic_error = r_u8(&r);
                 m->u.bms.vic_v = r_f32(&r); m->u.bms.vic_a = r_f32(&r); m->u.bms.vic_temp = (int8_t)r_u8(&r);
+                if (r_more(&r, GP_BMS_CTL_BLOCK)) {         /* charger control block */
+                    m->u.bms.ctl_flags = r_u8(&r); m->u.bms.ctl_why = r_u8(&r); m->u.bms.ctl_charge_flags = r_u8(&r);
+                    m->u.bms.ctl_v = r_f32(&r); m->u.bms.ctl_a = r_f32(&r);
+                }
             }
         }
         break;
@@ -362,7 +368,7 @@ bool gp_decode(const uint8_t *msg, size_t len, gp_msg_t *m)
     case GP_REQ_VIEW_END:
         m->u.req.req_id = r_u8(&r); m->u.req.node = r_u8(&r);
         break;
-    case GP_REQ_OTA_BEGIN:
+    case GP_REQ_OTA_BEGIN: case GP_REQ_CHG_TEST:
         m->u.req.req_id = r_u8(&r); m->u.req.value = r_u32(&r);
         break;
     case GP_REQ_OTA_DATA:

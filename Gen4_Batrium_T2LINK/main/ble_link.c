@@ -108,10 +108,12 @@ static void build_gatt(void)
 
 /* ------------------------------------------------------------------ GAP */
 
-/* Pairing lockout: after PAIR_FAILS failed pairings in a row, new pairings are refused
- * for PAIR_LOCK_MS. A static passkey leaks to someone who keeps trying (each failed
- * Bluetooth LE passkey pairing reveals a little of it); this makes that take many hours.
- * Devices that are already paired reconnect without the passkey and aren't affected. */
+/* Pairing lockout: after PAIR_FAILS wrong passkeys in a row, new pairings are refused
+ * for PAIR_LOCK_MS (or until a restart). A static passkey leaks to someone who keeps trying
+ * (each failed Bluetooth LE passkey pairing reveals a little of it); this makes that take
+ * many hours. Only a wrong passkey counts: not a device that still has an old pairing
+ * ("key missing", on every reconnect) nor a pairing broken off. Devices that are already
+ * paired reconnect without the passkey and aren't affected. */
 #define PAIR_FAILS   3
 #define PAIR_LOCK_MS (10 * 60 * 1000)
 static int      s_pair_fails;
@@ -183,14 +185,27 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
         }
         return 0;
 
-    case BLE_GAP_EVENT_ENC_CHANGE:
-        if (ev->enc_change.status == 0) { s_pair_fails = 0; return 0; }
-        if (++s_pair_fails >= PAIR_FAILS) {
+    case BLE_GAP_EVENT_ENC_CHANGE: {
+        int st = ev->enc_change.status;
+        if (st == 0) { s_pair_fails = 0; ESP_LOGI(TAG, "paired / encrypted"); return 0; }
+        /* a wrong passkey makes the confirm values differ; "passkey entry failed" is also a
+         * PIN dialog cancelled or closed, so it isn't counted */
+        bool wrong_pin = st == BLE_HS_SM_US_ERR(BLE_SM_ERR_CONFIRM_MISMATCH) || st == BLE_HS_SM_PEER_ERR(BLE_SM_ERR_CONFIRM_MISMATCH);
+        if (st == BLE_HS_SM_US_ERR(BLE_SM_ERR_PASSKEY) || st == BLE_HS_SM_PEER_ERR(BLE_SM_ERR_PASSKEY))
+            ESP_LOGW(TAG, "pairing failed: no passkey entered (dialog cancelled or closed)");
+        else if (st == BLE_HS_HCI_ERR(BLE_ERR_PINKEY_MISSING))
+            ESP_LOGW(TAG, "encryption failed: that device has an old pairing (remove %s from its Bluetooth devices)", s_name);
+        else if (wrong_pin)
+            ESP_LOGW(TAG, "pairing failed: wrong passkey (%d of %d)", s_pair_fails + 1, PAIR_FAILS);
+        else
+            ESP_LOGW(TAG, "pairing / encryption failed: status 0x%X", st);
+        if (wrong_pin && ++s_pair_fails >= PAIR_FAILS) {
             s_pair_fails = 0;
             s_pair_lock_until = now_ms() + PAIR_LOCK_MS;
-            ESP_LOGW(TAG, "%d failed pairings: new pairings refused for %d min", PAIR_FAILS, PAIR_LOCK_MS / 60000);
+            ESP_LOGW(TAG, "%d wrong passkeys: new pairings refused for %d min (or until a restart)", PAIR_FAILS, PAIR_LOCK_MS / 60000);
         }
         return 0;
+    }
 
     case BLE_GAP_EVENT_REPEAT_PAIRING: {
         /* the client lost its bond: forget ours and pair again */
@@ -202,6 +217,13 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
     default:
         return 0;
     }
+}
+
+void ble_link_pairing(int *fails, uint32_t *locked_s)
+{
+    int64_t left = s_pair_lock_until - now_ms();
+    *fails = s_pair_fails;
+    *locked_s = left > 0 ? (uint32_t)(left / 1000) : 0;
 }
 
 static void advertise(void)

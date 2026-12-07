@@ -49,6 +49,7 @@ const kind = (name) => (/\.apk$/i.test(name) ? 'app' : /\.bin$/i.test(name) ? 'f
 const KIND_LABEL = { app: 'App', fw: 'T2 link firmware', map: 'Map (offline)', route: 'Waterways (routing)' };
 let releases = stored('releases', []);
 if (!Array.isArray(releases)) releases = [];
+let releasesT = +stored('releasesT', 0);                 /* when the list was fetched from GitHub */
 const dl = new Map();          /* name -> { done, total } while downloading */
 
 function mapInUse() { try { const f = window.BoatMap && BoatMap.file ? BoatMap.file() : ''; return f ? JSON.parse(f).name : ''; } catch (e) { return ''; } }
@@ -67,7 +68,13 @@ function renderUpdates() {
         const cur = k === 'app' ? appV : fwV;
         const note = v && cur ? (verCmp(v, cur) > 0 ? ' \u00B7 newer' : verCmp(v, cur) === 0 ? ' \u00B7 installed' : ' \u00B7 older') : '';
         let act;
+        /* the same name, another size than the release's: changed on GitHub (e.g. a map rebuilt the
+         * same day). Only when the list is newer than the file: one downloaded after the list was
+         * fetched is at least as new as the list says */
+        const changed = f && url && size && f.size !== size && releasesT > f.time;
         if (d) act = `<small>${d.total ? Math.round(100 * d.done / d.total) : 0} %</small>`;
+        else if (changed) act = '<small>changed on GitHub</small>' +
+                          `<button class="btn small primary" data-do="dl" data-n="${esc(name)}" data-u="${esc(url)}">Update</button>`;
         else if (f && (k === 'map' || k === 'route')) act = `<small>${mapInUse() === name || (k === 'route' && window.BoatMap && BoatMap.waterways && BoatMap.waterways() === name) ? 'in use' : 'on the tablet'}</small>` +
                           `<button class="btn small" data-do="rm" data-n="${esc(name)}">Delete</button>`;
         else if (f) act = `<button class="btn small primary" data-do="${k}" data-n="${esc(name)}">${k === 'app' ? 'Install' : 'Flash'}</button>` +
@@ -98,12 +105,20 @@ window.UPD = {
                 assets: (r.assets || []).map((a) => ({ name: a.name, size: a.size, browser_download_url: a.browser_download_url })),
             }));
             localStorage.setItem('releases', JSON.stringify(releases));
+            releasesT = Date.now();
+            localStorage.setItem('releasesT', JSON.stringify(releasesT));
             toast(releases.length ? `${releases.length} release(s) found` : 'No releases on GitHub yet');
         } catch (e) { toast('GitHub: unexpected answer'); }
         renderUpdates();
     },
     onProgress(name, done, total) { dl.set(name, { done, total }); renderUpdates(); },
-    onDownloaded(name, ok, err) { dl.delete(name); toast(ok ? `Downloaded ${name}` : `Download failed: ${err}`); renderUpdates(); },
+    onDownloaded(name, ok, err) {
+        dl.delete(name);
+        if (ok && kind(name) === 'route') { waterNet = null; waterNetKey = ''; }   /* a new network (maybe the same name): load it again */
+        if (ok && window.Updater) Updater.releases();          /* and the list afresh, so sizes compare with what is there now */
+        toast(ok ? `Downloaded ${name}` : `Download failed: ${err}`);
+        renderUpdates();
+    },
     onInstall(state, text) {
         if (state === 'failed') { closeModal(); ask('Update not installed', text || 'install failed', { no: false }); }
         else if (state === 'done') toast('App updated');

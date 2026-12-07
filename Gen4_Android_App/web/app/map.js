@@ -11,6 +11,7 @@ let mapCards = [];
 window.MAP = {
     onTap(lon, lat) { mapTapped(lon, lat); },
     onWake() { lastTouch = Date.now(); if (asleep) wake(); else if (dimmed) undim(); },     /* a touch on the dimmed map */
+    onTouch() { lastTouch = Date.now(); },                   /* any touch on the map: still in use */
     onFollow(on) { mapFollowing = on; renderMapBtn(); },
     onState(json) {
         let st = {};

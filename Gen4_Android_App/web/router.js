@@ -109,8 +109,16 @@ class WaterNet {
         return this._in[x];
     }
 
+    /** a bridge name to compare: without a bracketed part ("Pesthuysbrug (Brug 181)", FIS adds
+     *  the number) and case */
+    static bridgeName(n) { return (n || '').replace(/\s*\([^)]*\)/g, '').trim().toLowerCase(); }
+
     /** two points of one bridge (the same name within 50 m): counted once */
-    static sameBridge(a, b) { return a === b || (!!a.name && a.name === b.name && geoMeters([a.lon, a.lat], [b.lon, b.lat]) < 50); }
+    static sameBridge(a, b) {
+        if (a === b) return true;
+        const n = WaterNet.bridgeName(a.name);
+        return !!n && n === WaterNet.bridgeName(b.name) && geoMeters([a.lon, a.lat], [b.lon, b.lat]) < 50;
+    }
 
     /** a length tag ("1.5", "1,5 m", "2.40") in metres; NaN when unknown or not in metres */
     static len(v) {
@@ -146,11 +154,11 @@ class WaterNet {
     }
 
     /** the points of the same bridge (OSM often has one per carriageway or crossing):
-     *  the same name within 40 m (unnamed: 15 m) */
+     *  sameBridge (unnamed: within 15 m) */
     twins(i) {
         const b = this.bridges[i], out = [];
         this.bridges.forEach((x, k) => {
-            if (x.name === b.name && geoMeters([x.lon, x.lat], [b.lon, b.lat]) < (b.name ? 40 : 15)) out.push(k);
+            if (b.name ? WaterNet.sameBridge(x, b) : !x.name && geoMeters([x.lon, x.lat], [b.lon, b.lat]) < 15) out.push(k);
         });
         return out;
     }

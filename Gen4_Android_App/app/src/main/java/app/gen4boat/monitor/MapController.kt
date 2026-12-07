@@ -311,8 +311,10 @@ class MapController(
                 if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) swallow = false
                 return@setOnTouchListener true
             }
-            if (ev.actionMasked == MotionEvent.ACTION_DOWN)
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                 routing = area.contains(ev.x, ev.y) && holes.none { it.contains(ev.x, ev.y) }
+                if (routing) call("onTouch", "")     // the page doesn't see touches on the map: it is told (screen sleep, saver)
+            }
             val r = routing
             if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) routing = false
             if (r) v.dispatchTouchEvent(ev) else false

@@ -21,7 +21,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # One region from the environment (REGION, BBOX, GEOFABRIK), or else every region that is
 # on in tools/regions.txt.
 if [ -z "$REGION" ]; then
-    : > "$root/release/map/latest.txt.all" 2>/dev/null || { mkdir -p "$root/release/map"; : > "$root/release/map/latest.txt.all"; }
+    mkdir -p "$root/release/map"
+    : > "$root/release/map/latest.txt.all"
     grep -v '^[[:space:]]*#' "$root/tools/regions.txt" | grep -v '^[[:space:]]*$' | while read -r name bbox path; do
         REGION="$name" BBOX="$bbox" GEOFABRIK="$path" "$0"
         cat "$root/release/map/latest.txt" >> "$root/release/map/latest.txt.all"

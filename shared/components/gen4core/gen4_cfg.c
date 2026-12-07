@@ -53,7 +53,7 @@ size_t gen4_cfg_to_text(const gen4_cfg_t *c, char *buf, size_t cap)
 {
     size_t n = 0;
 #define PUT(...) do { int put_n_ = snprintf(buf + n, cap - n, __VA_ARGS__); \
-                      if (put_n_ < 0 || (size_t)put_n_ >= cap - n) return 0; n += (size_t)put_n_; } while (0)
+                      if (put_n_ < 0 || (size_t)put_n_ >= cap - n) { return 0; } else { n += (size_t)put_n_; } } while (0)
     if (!buf || cap == 0) return 0;
     PUT("%s\n", HEADER);
     PUT("can %lu\n", (unsigned long)c->kbit);

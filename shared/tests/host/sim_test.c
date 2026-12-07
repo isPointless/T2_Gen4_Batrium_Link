@@ -882,8 +882,8 @@ static void test_config(void)
     CHECK(c.bms_kbit == 500 && c.bms_base == 0 && strstr(txt, "bms 500 0x00000000\n"), "bms defaults");
     CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nbms 250 0x00112230\n") == 0 && c2.bms_kbit == 250 && c2.bms_base == 0x112230,
           "bms line");
-    skipped = gen4_cfg_from_text(&c2, "gen4link 1\nbootdelay 601\nblepin 12345\nblepin 1234567\nblepin 12a456\n");
-    CHECK(skipped == 4 && c2.boot_delay_s == 10 && c2.ble_passkey == 654321, "bad values skipped: %d", skipped);
+    skipped = gen4_cfg_from_text(&c2, "gen4link 1\nbootdelay 601\nblepin 12345\nblepin 1234567\nblepin 12a456\nblepin off\n");
+    CHECK(skipped == 5 && c2.boot_delay_s == 10 && c2.ble_passkey == 654321, "bad values (and PIN off) skipped: %d", skipped);
 
     /* apply: node 2 dropped, node 9 added, node 1 signals replaced, timeout set */
     gen4_cfg_from_text(&c2, "gen4link 1\ntimeout 80\nnode 1\nsig 1 rpm 40\nnode 9\nsig 9 vbat 500\n");

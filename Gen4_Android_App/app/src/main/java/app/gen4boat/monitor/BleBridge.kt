@@ -87,7 +87,20 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
         if (!Regex("[0-9]{6}").matches(pin)) return false
         prefs.edit().putString("pin", pin).apply()
         autoTried.clear()
+        forgetPairing()
         return true
+    }
+
+    /** A new PIN: the T2 link forgets its pairings when it restarts, so this tablet forgets
+     *  its side too (else Android keeps trying the old keys) and pairs again with the PIN. */
+    private fun forgetPairing() {
+        val a = address ?: return
+        try {
+            val dev = adapter?.getRemoteDevice(a) ?: return
+            if (dev.bondState == BluetoothDevice.BOND_NONE) return
+            dev.javaClass.getMethod("removeBond").invoke(dev)       // not public API, but present everywhere
+            Log.i(TAG, "pairing with $a removed (new PIN)")
+        } catch (e: Exception) { Log.w(TAG, "removeBond: ${e.message}") }
     }
 
     private val pairing = object : BroadcastReceiver() {

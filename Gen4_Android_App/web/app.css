@@ -282,3 +282,92 @@ html.mapmode, html.mapmode body, html.mapmode main { background: transparent; }
 #route-panel .via { color: var(--dim); font-size: 14px; }
 #route-panel .btns { margin-top: 8px; }
 #map-route.on { background: #f2c94c; color: #1b1300; }
+
+/* route planner (in place of the cards on the map screen) */
+#pinlist { background: var(--panel); padding: 12px 14px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+#pinlist h3 { margin: 0 0 4px; font-size: 13px; letter-spacing: .12em; color: var(--dim); }
+#pinlist .pins { flex: 1; overflow-y: auto; min-height: 0; }
+#pinlist .pin { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+#pinlist .pin b { width: 30px; height: 30px; border-radius: 50%; border: 2px solid #f2c94c; color: #f2c94c; display: grid;
+  place-items: center; font-size: 14px; flex: none; }
+#pinlist .pin span { flex: 1; font-size: 14px; font-variant-numeric: tabular-nums; }
+#pinlist .pin small { display: block; color: var(--dim); font-size: 12px; }
+#pinlist .pin button { width: 34px; height: 34px; border: 0; border-radius: 8px; background: var(--panel2); color: var(--text); font-size: 16px; }
+#pinlist .pin button:disabled { opacity: .3; }
+#pinlist .foot p { margin: 6px 0; font-size: 15px; }
+#pinlist .warn { color: var(--warn); }
+#pinlist .issue { font-size: 13px !important; color: var(--text); }
+#pinlist .issue button { margin-left: 6px; border: 0; border-radius: 6px; background: var(--panel2); color: var(--accent); padding: 2px 8px; }
+#pinlist .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#pinlist .btn { height: 42px; padding: 0 14px; font-size: 15px; }
+
+input.slider { width: 320px; height: 40px; accent-color: var(--accent); }
+
+/* screen sleep: black over everything; a touch wakes */
+#sleep { position: fixed; inset: 0; background: #000; z-index: 50; }
+
+/* a slim card keeps room for its title (or fault banner), figures and direction bars */
+.card { min-height: 150px; }
+.card.size-1 .v.small b { font-size: clamp(16px, 2.4vh, 22px); }
+
+/* the Display tab's save bar sits on the bottom edge: no padding below the scrolled content
+ * (a sticky element stops at the scroll container's padding) */
+.settings { padding-bottom: 0; }
+.settings > :last-child { margin-bottom: 40px; }
+.saverow.sticky { bottom: 0; z-index: 3; box-shadow: 0 -8px 16px rgba(0, 0, 0, .35); }
+
+/* info panel (a tapped bridge or waterway) and route stats */
+#infopanel { background: var(--panel); padding: 12px 14px; overflow-y: auto; min-height: 0; }
+#infopanel h3 { margin: 0; font-size: 13px; letter-spacing: .12em; color: var(--dim); }
+#infopanel h2 { margin: 2px 0 10px; font-size: 22px; }
+#infopanel .kv { font-size: 15px; margin-bottom: 8px; }
+#infopanel .btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
+#infopanel .num { width: 90px; }
+#pinlist .stats p { font-size: 13px !important; margin: 3px 0 !important; }
+#pinlist .stats button { margin-left: 6px; border: 0; border-radius: 6px; background: var(--panel2); color: var(--accent); padding: 2px 8px; }
+
+/* the speed limit: a Dutch sign (white, red ring, black figure), next to the speed over ground */
+.vsign { display: inline-grid; place-items: center; width: 1.9em; height: 1.9em; border-radius: 50%; background: #fff;
+  border: .22em solid #d0181f; color: #111; font-style: normal; font-weight: 700; font-size: 15px; margin-left: 10px;
+  vertical-align: middle; line-height: 1; box-sizing: border-box; }
+.vsign.long { font-size: 12px; }
+.vsign.big { font-size: 22px; grid-row: 1; align-self: center; }
+.vsign.big.long { font-size: 17px; }
+#sog-badge { grid-template-columns: auto auto auto; }
+#sog-badge s { grid-column: 1 / 4; }
+
+/* pin rows: dragged by the number; moved rows light up */
+#pinlist .pin { position: relative; background: var(--panel); touch-action: none; }
+#pinlist .pin b { cursor: grab; touch-action: none; }
+#pinlist .pin.dragging { z-index: 5; background: var(--panel2); box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
+#pinlist .pin.moved { animation: pinflash .9s ease; }
+@keyframes pinflash { 0% { background: rgba(242, 201, 76, .35); } 100% { background: var(--panel); } }
+
+.v.big .vsign { font-size: calc(var(--big) * .26); }
+.v.big .vsign.long { font-size: calc(var(--big) * .2); }
+
+/* the planner: pins, routes and what they pass scroll; the buttons stay at the bottom right */
+#pinlist .pscroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+#pinlist .pins { flex: none; overflow: visible; }
+#pinlist .pbar { display: flex; justify-content: flex-end; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); margin-top: 6px; }
+#pinlist .pbar .btn { height: 46px; padding: 0 16px; font-size: 15px; }
+#pinlist .routes { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 2px; }
+#pinlist .ropt { display: flex; align-items: center; gap: 10px; text-align: left; border: 2px solid var(--line); border-radius: 10px;
+  background: var(--panel2); color: var(--text); padding: 8px 10px; font-size: 15px; }
+#pinlist .ropt:disabled { opacity: 1; }
+#pinlist .ropt i { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--dim); }
+#pinlist .ropt.on { border-color: #f2c94c; }
+#pinlist .ropt.on i { border-color: #f2c94c; background: #f2c94c; }
+#pinlist .ropt small { display: block; font-size: 13px; margin-top: 2px; }
+#pinlist .ok { color: var(--ok); }
+
+/* the orientation button: lit while the map turns with the course */
+#map-follow.on { border-color: #f2c94c; color: #f2c94c; }
+
+/* cards: "Scroll" keeps them full size; "Make them fit" lets them shrink, the small figures go */
+#cards.scroll { overflow-y: auto; overscroll-behavior: contain; }
+#cards.scroll .card { flex: none; min-height: 190px; }
+#cards:not(.scroll) .card { min-height: 96px; }
+#cards:not(.scroll) .card:has(.stripe) { min-height: 132px; }      /* title or banner, figures, direction bars */
+.card.tight .v.small, .card.tight .stripe .lbl, .card.tight .chg { display: none; }
+#mapcards { overflow-y: auto; }

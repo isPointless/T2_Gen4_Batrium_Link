@@ -49,14 +49,13 @@ jobs:
           mkdir -p private/firmware
           printf '%s\n' "$KEY" > private/firmware/t2link_signing_key.pem
 
+      # the build verifies the signature against the public key in git (sign_firmware.py)
       - name: Build the firmware, package the flasher and the display
         run: python3 tools/web_flasher.py
 
-      - name: The firmware is signed with the project key
-        run: |
-          PYTHONPATH=~/.platformio/packages/tool-esptoolpy python3 -m espsecure verify-signature --version 2 \
-            --keyfile Gen4_Batrium_T2LINK/signing/t2link_signing_key.pub.pem web-flasher/firmware/firmware.bin
-          rm -f private/firmware/t2link_signing_key.pem
+      - name: Remove the signing key
+        if: always()
+        run: rm -f private/firmware/t2link_signing_key.pem
 
       - uses: actions/upload-pages-artifact@v3
         with:

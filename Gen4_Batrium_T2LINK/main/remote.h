@@ -7,8 +7,8 @@
 #include "gen4_link.h"
 #include "gen4_proto.h"
 
-/* Start BLE and the request / event tasks. passkey < 0: no pairing. */
-void remote_init(const char *name, int32_t passkey);
+/* Start BLE and the request / event tasks. passkey: 0..999999 (pairing always required). */
+void remote_init(const char *name, uint32_t passkey);
 
 /* CAN task: a bus event. Never blocks; dropped when clients can't keep up. */
 void remote_bus_event(const gen4_event_t *ev);

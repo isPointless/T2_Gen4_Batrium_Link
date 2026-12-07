@@ -71,7 +71,8 @@ const expect = {
            hwVersion: 400, fwVersion: 129, serial: 0x12345678,
            proto: 1, have2: 0xF8, shuntTemp: 23, ambientTemp: -3, minToFull: 90, minToEmpty: 300,
            critMon: [2, 0x10], warn: [1, 2, 4], supplyV: 13.5,
-           chgFlags: 3, chgAgeMs: 350, chgV: Math.fround(55.2), chgA: 38.5, chgStatus: 2, chgMaxV: 56, chgMaxA: 40, chgControl: 0 },
+           chgFlags: 3, chgAgeMs: 350, chgV: Math.fround(55.2), chgA: 38.5, chgStatus: 2, chgMaxV: 56, chgMaxA: 40, chgControl: 0,
+           vicFlags: 0, vicAgeMs: 0, vicState: 0, vicError: 0, vicV: 0, vicA: 0, vicTemp: 0 },
     req_bms: { type: REQ.BMS, reqId: 15 },
     req_view: { type: REQ.VIEW, reqId: 16, node: 3, signals: [{ sig: 3, periodMs: 100 }, { sig: 0, periodMs: 250 }] },
     req_view_end: { type: REQ.VIEW_END, reqId: 17, node: 0 },
@@ -89,19 +90,21 @@ for (const [name, want] of Object.entries(expect)) {
 }
 for (const name of Object.keys(V)) {                   /* truncations are rejected */
     let all = true;
-    /* appended later: SELECTION's flags byte, BMS's 17-byte (v1.4) and 23-byte (charger) blocks */
-    const last = name === 'selection' ? V[name].length - 1 : name === 'bms' ? V[name].length - 17 - 23 : V[name].length;
+    /* appended later: SELECTION's flags byte, BMS's 17-byte (v1.4), 23-byte (charger) and 16-byte (12 V charger) blocks */
+    const last = name === 'selection' ? V[name].length - 1 : name === 'bms' ? V[name].length - 17 - 23 - 16 : V[name].length;
     for (let k = 1; k < last; k++) { try { decode(V[name].subarray(0, k)); all = false; } catch (e) { /* expected */ } }
     check(all, name + ': a truncated message decoded');
 }
 
 {
-    const old = decode(V.bms.subarray(0, V.bms.length - 17 - 23));     /* a device from before the v1.4 block */
+    const old = decode(V.bms.subarray(0, V.bms.length - 17 - 23 - 16));     /* a device from before the v1.4 block */
     check(old.serial === 0x12345678 && old.proto === 0 && old.minToEmpty === 0 && old.chgFlags === 0, 'older BMS message');
-    const noChg = decode(V.bms.subarray(0, V.bms.length - 23));        /* before the charger block */
+    const noChg = decode(V.bms.subarray(0, V.bms.length - 23 - 16));        /* before the charger block */
     check(noChg.proto === 1 && noChg.supplyV === 13.5 && noChg.chgFlags === 0, 'BMS message without the charger block');
-    const part = decode(V.bms.subarray(0, V.bms.length - 5));
+    const part = decode(V.bms.subarray(0, V.bms.length - 16 - 5));
     check(part.proto === 1 && part.chgV === 0, 'partial charger block ignored');
+    const partVic = decode(V.bms.subarray(0, V.bms.length - 5));
+    check(partVic.chgStatus === 2 && partVic.vicFlags === 0, 'partial 12 V charger block ignored');
 }
 
 /* ------------------------------------------------------------ fragments */

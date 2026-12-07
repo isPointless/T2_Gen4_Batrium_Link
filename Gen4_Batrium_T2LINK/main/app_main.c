@@ -203,7 +203,11 @@ static const app_setting_t s_settings[] = {
     { GP_SET_CHG_CHECK_MIN,  "chgcheck",  "charger check: asleep, wake every min to listen for the charger (0 = never)", 1, 1440, true, false },
     { GP_SET_CHG_LISTEN_S,   "chglisten", "charger check: listen this many s, then sleep again unless something was heard", 2, 120, false, false },
     { GP_SET_SLEEP_CONN,     "sleepconn", "deep sleep also while an app is connected (0 = stay awake while connected)", 0, 1, false, false },
-    { GP_SET_BLE_PIN,        "blepin",    "BLE pairing passkey, 0..999999 (1000000 = off, no pairing)", 0, 1000000, false, true },
+    { GP_SET_BLE_PIN,        "blepin",    "BLE pairing passkey, 0..999999 (a change forgets all pairings)", 0, 999999, false, true },
+    { GP_SET_VIC_KEY0,       "vickey0",   "12 V charger (Victron) key, bytes 0-3 (hex; all four 0 = off)", 0, 0xFFFFFFFFu, false, false },
+    { GP_SET_VIC_KEY1,       "vickey1",   "12 V charger (Victron) key, bytes 4-7", 0, 0xFFFFFFFFu, false, false },
+    { GP_SET_VIC_KEY2,       "vickey2",   "12 V charger (Victron) key, bytes 8-11", 0, 0xFFFFFFFFu, false, false },
+    { GP_SET_VIC_KEY3,       "vickey3",   "12 V charger (Victron) key, bytes 12-15", 0, 0xFFFFFFFFu, false, false },
 };
 #define N_SETTINGS (sizeof(s_settings) / sizeof(s_settings[0]))
 
@@ -241,7 +245,11 @@ uint32_t app_setting_get(uint8_t id)
     case GP_SET_PDO:            return g_bus.use_pdo;
     case GP_SET_CHG_LISTEN_S:   return g_cfg.chg_listen_s;
     case GP_SET_SLEEP_CONN:     return g_cfg.sleep_conn ? 1 : 0;
-    case GP_SET_BLE_PIN:        return g_cfg.ble_passkey < 0 ? 1000000u : (uint32_t)g_cfg.ble_passkey;
+    case GP_SET_BLE_PIN:        return (uint32_t)g_cfg.ble_passkey;
+    case GP_SET_VIC_KEY0: case GP_SET_VIC_KEY1: case GP_SET_VIC_KEY2: case GP_SET_VIC_KEY3: {
+        const uint8_t *k = &g_cfg.vic_key[4 * (id - GP_SET_VIC_KEY0)];
+        return (uint32_t)k[0] << 24 | (uint32_t)k[1] << 16 | (uint32_t)k[2] << 8 | k[3];
+    }
     default:                    return 0;
     }
 }
@@ -279,7 +287,13 @@ uint8_t app_setting_set(uint8_t id, uint32_t v)
     case GP_SET_PDO:            g_bus.use_pdo = (uint8_t)v; break;
     case GP_SET_CHG_LISTEN_S:   g_cfg.chg_listen_s = v; break;
     case GP_SET_SLEEP_CONN:     g_cfg.sleep_conn = v != 0; break;
-    case GP_SET_BLE_PIN:        g_cfg.ble_passkey = v >= 1000000u ? -1 : (int32_t)v; break;
+    case GP_SET_BLE_PIN:        g_cfg.ble_passkey = (int32_t)v; break;
+    case GP_SET_VIC_KEY0: case GP_SET_VIC_KEY1: case GP_SET_VIC_KEY2: case GP_SET_VIC_KEY3: {
+        uint8_t *k = &g_cfg.vic_key[4 * (id - GP_SET_VIC_KEY0)];
+        k[0] = (uint8_t)(v >> 24); k[1] = (uint8_t)(v >> 16); k[2] = (uint8_t)(v >> 8); k[3] = (uint8_t)v;
+        bms_victron_key(g_cfg.vic_key);
+        break;
+    }
     default:                    return GP_E_SETTING;
     }
     if (!app_cfg_save()) return GP_E_STORAGE;
@@ -436,7 +450,7 @@ static void ble_start(uint32_t t, const char *why)
     (void)esp_read_mac(mac, ESP_MAC_BT);
     static char name[24];
     snprintf(name, sizeof(name), "Gen4Link-%02X%02X", mac[4], mac[5]);
-    remote_init(name, g_cfg.ble_passkey);
+    remote_init(name, (uint32_t)g_cfg.ble_passkey);
     char line[64];
     snprintf(line, sizeof(line), "Z,%" PRIu32 ",BLE ON,%s", t, why);
     out_line(line);
@@ -551,6 +565,7 @@ static void can_task(void *arg)
             t_quiet = t;
             quiet_check(t);
             ble_check(t);
+            bms_victron_tick(g_ble_on);
         }
         if (!t_confirm && t - g_t_boot >= 30000) {     /* running fine for 30 s: keep this firmware */
             t_confirm = t;
@@ -787,8 +802,7 @@ static int cmd_status(int argc, char **argv)
     cmd_node(1, argv);
     for (size_t i = 0; i < N_SETTINGS; i++)
         printf("  %-10s %-8" PRIu32 " %s\n", s_settings[i].cmd, app_setting_get(s_settings[i].id), s_settings[i].what);
-    printf("BLE: %s, %d client(s), %s\n", g_ble_on ? ble_link_name() : "off until there is traffic", ble_link_connections(),
-           g_cfg.ble_passkey >= 0 ? "passkey pairing" : "open");
+    printf("BLE: %s, %d client(s), passkey pairing\n", g_ble_on ? ble_link_name() : "off until there is traffic", ble_link_connections());
     uint32_t hold = gen4_bus_hold_left(&g_bus);
     if (hold) printf("boot delay: listening only, %" PRIu32 " ms left\n", hold);
     if (g_quiet_now) printf("quiet: nobody listens, nothing is sent on the thruster bus\n");
@@ -1194,6 +1208,17 @@ static int cmd_bms(int argc, char **argv)
     printf(", %" PRIu32 " Batrium frames (%" PRIu32 " on the bus), %" PRIu32 " overflows, REC %u\n", b.frames,
            bms_bus_frames(), spican_overflows(), spican_rx_errors());
     print_charger();
+    {
+        victron_ac_t v;
+        uint32_t age;
+        bool any = false;
+        for (int i = 0; i < 16; i++) any |= g_cfg.vic_key[i] != 0;
+        if (!any) printf("12 V charger (Victron): no key set (setting vickey0..3, or victron <hex> in the configuration)\n");
+        else if (bms_victron(&v, &age))
+            printf("12 V charger (Victron, model 0x%04X): %s, error %u, %.2f V %.1f A, %.0f degC, %" PRIu32 " ms ago\n",
+                   v.model, victron_state_name(v.state), v.error, (double)v.v[0], (double)v.a[0], (double)v.temp_c, age);
+        else printf("12 V charger (Victron): not heard (listens only while the TC charger is on)\n");
+    }
     if (!present) { printf("no Batrium heard%s\n", b.frames ? " recently" : ""); return 0; }
     printf("pack     %.1f V  %.1f A (+ = charge)  %.0f W\n", (double)b.voltage, (double)b.current,
            (double)(b.voltage * b.current));
@@ -1219,20 +1244,16 @@ static int cmd_bms(int argc, char **argv)
 static int cmd_ble(int argc, char **argv)
 {
     if (argc >= 3 && strcmp(argv[1], "pin") == 0) {
-        if (strcmp(argv[2], "off") == 0) {
-            g_cfg.ble_passkey = -1;
-        } else {
-            char *end;
-            unsigned long v = strtoul(argv[2], &end, 10);
-            if (*end || strlen(argv[2]) != 6) { printf("usage: ble pin <6 digits> | ble pin off\n"); return 1; }
-            g_cfg.ble_passkey = (int32_t)v;
-        }
+        char *end;
+        unsigned long v = strtoul(argv[2], &end, 10);
+        if (*end || strlen(argv[2]) != 6) { printf("usage: ble pin <6 digits>\n"); return 1; }
+        g_cfg.ble_passkey = (int32_t)v;
         if (!app_cfg_save()) { printf("saving failed\n"); return 1; }
-        restart_soon("passkey saved");
+        restart_soon("passkey saved (pairings are forgotten)");
     }
-    printf("BLE: %s, %d client(s) connected, %s\n", g_ble_on ? ble_link_name() : "off until there is traffic", ble_link_connections(),
-           g_cfg.ble_passkey >= 0 ? "pairing with passkey required" : "open (no pairing)");
-    printf("usage: ble pin <6 digits> | ble pin off   (saved, restarts)\n");
+    printf("BLE: %s, %d client(s) connected, pairing with passkey required\n",
+           g_ble_on ? ble_link_name() : "off until there is traffic", ble_link_connections());
+    printf("usage: ble pin <6 digits>   (saved, restarts, forgets all pairings)\n");
     return 0;
 }
 
@@ -1269,7 +1290,7 @@ static void register_commands(void)
         { .command = "pdo",     .help = "pdo [on|off]: the controllers' transmit PDOs (read, seen) / use them (saved)", .func = cmd_pdo },
         { .command = "busload", .help = "busload [reset]: thruster bus load per kind of traffic",         .func = cmd_busload },
         { .command = "bms",     .help = "bms: battery bus: Batrium and charger state",                    .func = cmd_bms },
-        { .command = "ble",     .help = "ble | ble pin <6 digits>|off: BLE state / pairing passkey (saved, restarts)", .func = cmd_ble },
+        { .command = "ble",     .help = "ble | ble pin <6 digits>: BLE state / pairing passkey (saved, restarts)", .func = cmd_ble },
         { .command = "config",  .help = "config | config save | config reset",                         .func = cmd_config },
         { .command = "status",  .help = "nodes, settings and CAN state",                                .func = cmd_status },
         { .command = "use",     .help = "use <node>: node for read, level, fault ctrl",      .func = cmd_use },
@@ -1333,6 +1354,7 @@ void app_main(void)
 
     /* BLE: the primary data interface; after a charger check only once there is traffic */
     if (g_wake != POWER_WAKE_TIMER) ble_start(g_t_boot, power_wake_name(g_wake));
+    bms_victron_key(g_cfg.vic_key);
     bms_start(g_cfg.bms_kbit, g_cfg.bms_base);
 
     xTaskCreatePinnedToCore(out_task, "out", 3072, NULL, 3, NULL, 1);

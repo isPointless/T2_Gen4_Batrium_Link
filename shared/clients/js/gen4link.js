@@ -58,6 +58,7 @@ export const SETTING = {
     can: 1, timeout: 2, alive: 3, probe: 4, ident: 5, fails: 6, retry: 7,
     faultlist: 8, sleep: 9, sleepidle: 10, bootdelay: 11, bmskbit: 12, bmsbase: 13,
     quiet: 14, bmswake: 15, chgcheck: 16, pdo: 17, chglisten: 18, sleepconn: 19, blepin: 20,
+    vickey0: 21, vickey1: 22, vickey2: 23, vickey3: 24,
 };
 const SETTING_NAME = Object.fromEntries(Object.entries(SETTING).map(([k, v]) => [v, k]));
 
@@ -175,7 +176,12 @@ export function encode(m) {
         w.f32(m.supplyV || 0);
         w.u8(m.chgFlags || 0); w.u32(m.chgAgeMs === undefined ? 0 : m.chgAgeMs);
         w.f32(m.chgV || 0); w.f32(m.chgA || 0); w.u8(m.chgStatus || 0);
-        w.f32(m.chgMaxV || 0); w.f32(m.chgMaxA || 0); w.u8(m.chgControl || 0); break;
+        w.f32(m.chgMaxV || 0); w.f32(m.chgMaxA || 0); w.u8(m.chgControl || 0);
+        if (m.vicFlags !== undefined) {
+            w.u8(m.vicFlags); w.u32(m.vicAgeMs || 0); w.u8(m.vicState || 0); w.u8(m.vicError || 0);
+            w.f32(m.vicV || 0); w.f32(m.vicA || 0); w.u8((m.vicTemp === undefined ? 127 : m.vicTemp) & 0xFF);
+        }
+        break;
     case MSG.SETTINGS:
         w.u8(m.settings.length);
         for (const s of m.settings) { w.u8(s.id); w.u32(s.value); } break;
@@ -280,6 +286,11 @@ export function decode(bytes) {
         } else {
             Object.assign(m, { chgFlags: 0, chgAgeMs: 0, chgV: 0, chgA: 0, chgStatus: 0, chgMaxV: 0, chgMaxA: 0, chgControl: 0 });
         }
+        /* appended block 3 (12 V charger, Victron Instant Readout), 16 bytes, since 1.3.2 */
+        if (r.left() >= 16) {
+            m.vicFlags = r.u8(); m.vicAgeMs = r.u32(); m.vicState = r.u8(); m.vicError = r.u8();
+            m.vicV = r.f32(); m.vicA = r.f32(); m.vicTemp = r.i8();
+        } else m.vicFlags = 0;
         return m;
     }
     case MSG.SETTINGS: {
@@ -542,7 +553,7 @@ export class Gen4Link {
 
     /* ---- requests: one at a time, answered by RESULT with the same id ---- */
 
-    request(fields) {
+    request(fields, timeoutMs = this.options.timeoutMs) {
         const run = () => new Promise((resolve, reject) => {
             if (!this.connected) { reject(new Error('not connected')); return; }
             this.reqId = (this.reqId + 1) & 0xFF;
@@ -550,7 +561,7 @@ export class Gen4Link {
             const bytes = encode({ ...fields, reqId: id });
             const timer = setTimeout(() => {
                 if (this.pending && this.pending.id === id) { this.pending = null; reject(new Error('no answer')); }
-            }, this.options.timeoutMs);
+            }, timeoutMs);
             this.pending = { id, resolve, reject, timer };
             const max = this.transport.maxWrite || 20;
             (async () => { for (const f of this.frag.split(bytes, max)) await this.transport.write(f); })()
@@ -607,7 +618,8 @@ export class Gen4Link {
                 await this.request({ type: REQ.OTA_DATA, offset: off, data });
                 onProgress(off + data.length, total);
             }
-            return await this.request({ type: REQ.OTA_END });
+            /* the device checks the whole image and its signature now: give it time */
+            return await this.request({ type: REQ.OTA_END }, 30000);
         } catch (e) {
             if (this.connected) await this.request({ type: REQ.OTA_ABORT }).catch(() => {});
             throw e;

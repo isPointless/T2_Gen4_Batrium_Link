@@ -68,20 +68,28 @@ class MapController(
     private var routing = false
     private var following = true
     private var fileInUse: File? = null
+    private var filesInUse = listOf<String>()
     private var boatIcon: android.graphics.Bitmap? = null
     private var last: DoubleArray? = null          // lat, lon, speed m/s, course deg (NaN if none)
     private var started = false
 
     private fun call(fn: String, arg: String) = main.post { js("window.MAP && window.MAP.$fn($arg)") }
 
-    /** the newest .pmtiles file in the updates folder */
-    private fun mapFile(): File? =
-        updatesDir.listFiles()?.filter { it.isFile && it.name.endsWith(".pmtiles") }?.maxByOrNull { it.name }
+    /** Region of a file: its name up to the first '-' ("nl-20261206.pmtiles" -> "nl"). */
+    private fun region(f: File) = f.name.substringBefore('-')
+
+    /** the map files in use: the newest .pmtiles per region (several countries can be loaded) */
+    private fun mapFiles(): List<File> =
+        (updatesDir.listFiles()?.filter { it.isFile && it.name.endsWith(".pmtiles") } ?: emptyList())
+            .groupBy { region(it) }.values.map { g -> g.maxByOrNull { it.name }!! }.sortedBy { it.name }
+    private fun mapFile(): File? = mapFiles().firstOrNull()
 
     @JavascriptInterface
     fun file(): String {
-        val f = mapFile() ?: return ""
-        return JSONObject().put("name", f.name).put("size", f.length()).toString()
+        val fs = mapFiles()
+        if (fs.isEmpty()) return ""
+        return JSONObject().put("name", fs.joinToString(", ") { it.name }).put("names", org.json.JSONArray(fs.map { it.name }))
+            .put("size", fs.sumOf { it.length() }).toString()
     }
 
     @JavascriptInterface
@@ -133,11 +141,88 @@ class MapController(
         drawRoute()
     }
 
-    /** the newest waterway network (routing) in the updates folder, or "" */
+    /** the other route the planner offers (grey, under the chosen one): JSON [[lon, lat], ...] ("" = none) */
     @JavascriptInterface
-    fun waterways(): String =
-        updatesDir.listFiles()?.filter { it.isFile && it.name.endsWith(".json.gz") && it.name.contains("waterways") }
-            ?.maxByOrNull { it.name }?.name ?: ""
+    fun setAltRoute(json: String) = main.post {
+        altJson = json
+        drawAlt()
+    }
+    private var altJson = ""
+    private fun drawAlt() {
+        val src = style?.getSourceAs<GeoJsonSource>("route-alt") ?: return
+        val a = if (altJson.isEmpty()) org.json.JSONArray() else org.json.JSONArray(altJson)
+        val pts = (0 until a.length()).map { k -> val p = a.getJSONArray(k); Point.fromLngLat(p.getDouble(0), p.getDouble(1)) }
+        src.setGeoJson(if (pts.size >= 2) FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(pts)))
+                       else FeatureCollection.fromFeatures(emptyList()))
+    }
+
+    /** the waterway networks (routing) in use, JSON ["nl-waterways-<date>.json.gz", ...]: the newest per region */
+    @JavascriptInterface
+    fun waterways(): String = org.json.JSONArray(
+        (updatesDir.listFiles()?.filter { it.isFile && it.name.endsWith(".json.gz") && it.name.contains("waterways") } ?: emptyList())
+            .groupBy { region(it) }.values.map { g -> g.maxByOrNull { it.name }!!.name }.sorted()).toString()
+
+    /** route pins, JSON [[lon, lat], ...]: numbered markers */
+    @JavascriptInterface
+    fun setPins(json: String) = main.post { pinsJson = json; drawPins() }
+
+    private var pinsJson = "[]"
+    private fun drawPins() {
+        val src = style?.getSourceAs<GeoJsonSource>("pins") ?: return
+        val a = org.json.JSONArray(pinsJson)
+        src.setGeoJson(FeatureCollection.fromFeatures((0 until a.length()).map { k ->
+            val p = a.getJSONArray(k)
+            Feature.fromGeometry(Point.fromLngLat(p.getDouble(0), p.getDouble(1))).also { it.addStringProperty("n", "${k + 1}") }
+        }))
+    }
+
+    /** layer groups on/off, JSON {"names": true, "roads": false, ...} (routing is not affected) */
+    @JavascriptInterface
+    fun setLayers(json: String) = main.post { layersJson = json; applyLayers() }
+
+    private var layersJson = "{}"
+    private val layerGroups = mapOf(
+        "names" to listOf("water-names", "road-names", "places"),
+        "roads" to listOf("roads-", "rail"),
+        "bridges" to listOf("bridges"),
+        "buildings" to listOf("buildings"),
+        "landuse" to listOf("landuse-"),
+    )
+    private fun applyLayers() {
+        val s = style ?: return
+        val on = JSONObject(layersJson)
+        for (l in s.layers) {
+            val group = layerGroups.entries.firstOrNull { (_, prefixes) -> prefixes.any { l.id.startsWith(it) } }?.key ?: continue
+            val visible = on.optBoolean(group, true)
+            l.setProperties(PropertyFactory.visibility(if (visible) Property.VISIBLE else Property.NONE))
+        }
+    }
+
+    /** show a spot (e.g. where a route has a problem): stops following the boat */
+    @JavascriptInterface
+    fun showSpot(lon: Double, lat: Double) = main.post {
+        following = false
+        call("onFollow", "false")
+        map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), 16.0), 600)
+    }
+
+    /** show an area (e.g. a whole waterway): stops following the boat */
+    @JavascriptInterface
+    fun fitBounds(west: Double, south: Double, east: Double, north: Double) = main.post {
+        following = false
+        call("onFollow", "false")
+        val b = org.maplibre.android.geometry.LatLngBounds.Builder().include(LatLng(south, west)).include(LatLng(north, east)).build()
+        map?.animateCamera(CameraUpdateFactory.newLatLngBounds(b, 80), 700)
+    }
+
+    /** map turned with the course (true) or north up (false) */
+    @JavascriptInterface
+    fun setCourseUp(on: Boolean) = main.post {
+        courseUp = on
+        if (!on) map?.let { m -> m.cameraPosition = CameraPosition.Builder(m.cameraPosition).bearing(0.0).build() }
+        last?.let { if (following) moveCamera(it, false) }
+    }
+    private var courseUp = false
 
     private var routeJson = ""
     private fun drawRoute() {
@@ -164,7 +249,7 @@ class MapController(
     private fun ensureMap() {
         val f = mapFile()
         if (view != null) {
-            if (f != null && f != fileInUse) loadStyle(f)
+            if (f != null && mapFiles().map { it.name } != filesInUse) loadStyle(f)
             return
         }
         MapLibre.getInstance(act)
@@ -202,15 +287,38 @@ class MapController(
     private fun loadStyle(f: File) {
         val m = map ?: return
         fileInUse = f
-        val json = act.assets.open("map/style.json").bufferedReader().readText()
-            .replace("MAP_FILE_URL", "file://" + f.absolutePath)
-        m.setStyle(Style.Builder().fromJson(json)) { s ->
+        val files = mapFiles()
+        filesInUse = files.map { it.name }
+        /* one source per map file; each layer of the style once per source, in the style's
+         * order (all water before all roads, ...), so that maps of neighbouring countries join */
+        val st = JSONObject(act.assets.open("map/style.json").bufferedReader().readText())
+        val base = st.getJSONObject("sources").getJSONObject("basemap")
+        val sources = JSONObject()
+        files.forEachIndexed { k, file ->
+            sources.put("basemap$k", JSONObject(base.toString()).put("url", "pmtiles://file://" + file.absolutePath))
+        }
+        st.put("sources", sources)
+        val layers = st.getJSONArray("layers")
+        val out = org.json.JSONArray()
+        for (i in 0 until layers.length()) {
+            val l = layers.getJSONObject(i)
+            if (l.optString("source") != "basemap") { out.put(l); continue }
+            files.indices.forEach { k -> out.put(JSONObject(l.toString()).put("id", l.getString("id") + "-$k").put("source", "basemap$k")) }
+        }
+        st.put("layers", out)
+        m.setStyle(Style.Builder().fromJson(st.toString())) { s ->
             style = s
             boatIcon?.let { s.addImage("boat", it) }
             s.addSource(GeoJsonSource("me"))
             s.addSource(GeoJsonSource("course"))
+            s.addSource(GeoJsonSource("route-alt"))
             s.addSource(GeoJsonSource("route"))
             s.addSource(GeoJsonSource("dest"))
+            s.addSource(GeoJsonSource("pins"))
+            s.addLayer(LineLayer("route-alt", "route-alt").withProperties(
+                PropertyFactory.lineColor("#8a96a0"), PropertyFactory.lineWidth(5f), PropertyFactory.lineOpacity(0.85f),
+                PropertyFactory.lineDasharray(arrayOf(1.5f, 1f)),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
             s.addLayer(LineLayer("route-casing", "route").withProperties(
                 PropertyFactory.lineColor("#0b1218"), PropertyFactory.lineWidth(9f), PropertyFactory.lineOpacity(0.7f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
@@ -230,9 +338,19 @@ class MapController(
                 PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true),
                 PropertyFactory.iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(),
                     Expression.stop(10, 0.35f), Expression.stop(16, 0.6f), Expression.stop(19, 1.0f)))))
-            call("onState", JSONObject.quote(JSONObject().put("map", true).put("file", f.name).toString()))
+            s.addLayer(org.maplibre.android.style.layers.CircleLayer("pins", "pins").withProperties(
+                PropertyFactory.circleRadius(13f), PropertyFactory.circleColor("#0b1218"),
+                PropertyFactory.circleStrokeColor("#f2c94c"), PropertyFactory.circleStrokeWidth(3f)))
+            s.addLayer(SymbolLayer("pin-numbers", "pins").withProperties(
+                PropertyFactory.textField(Expression.get("n")), PropertyFactory.textFont(arrayOf("Noto Sans Medium")),
+                PropertyFactory.textSize(14f), PropertyFactory.textColor("#f2c94c"),
+                PropertyFactory.textAllowOverlap(true), PropertyFactory.textIgnorePlacement(true)))
+            call("onState", JSONObject.quote(JSONObject().put("map", true).put("file", filesInUse.joinToString(", ")).toString()))
             last?.let { draw(it) }
             drawRoute()
+            drawPins()
+            drawAlt()
+            applyLayers()
         }
     }
 
@@ -268,7 +386,8 @@ class MapController(
     private fun moveCamera(p: DoubleArray, jump: Boolean) {
         val m = map ?: return
         val pos = CameraPosition.Builder().target(LatLng(p[0], p[1]))
-            .zoom(if (jump) maxOf(m.cameraPosition.zoom, 14.0) else m.cameraPosition.zoom).build()
+            .zoom(if (jump) maxOf(m.cameraPosition.zoom, 14.0) else m.cameraPosition.zoom)
+            .bearing(if (courseUp) p[3] else 0.0).build()
         if (jump) m.cameraPosition = pos else m.easeCamera(CameraUpdateFactory.newCameraPosition(pos), 900)
     }
 

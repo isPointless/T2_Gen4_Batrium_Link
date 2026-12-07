@@ -6,6 +6,7 @@
 #include <string.h>
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -41,7 +42,7 @@ static SemaphoreHandle_t s_tx_lock;                /* keeps one message's fragme
 static uint16_t          s_evt_handle;
 static ble_link_rx_fn    s_rx;
 static ble_link_gone_fn  s_gone;
-static int32_t           s_passkey = -1;
+static uint32_t          s_passkey;
 static uint8_t           s_own_addr_type;
 static char              s_name[24];
 
@@ -59,7 +60,6 @@ static conn_t *find_conn(uint16_t handle)
 
 static bool secure_enough(uint16_t handle)
 {
-    if (s_passkey < 0) return true;
     struct ble_gap_conn_desc d;
     return ble_gap_conn_find(handle, &d) == 0 && d.sec_state.encrypted && d.sec_state.authenticated;
 }
@@ -91,7 +91,7 @@ static struct ble_gatt_svc_def s_svcs[2];
 
 static void build_gatt(void)
 {
-    uint16_t sec_w = s_passkey >= 0 ? (BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN) : 0;
+    const uint16_t sec_w = BLE_GATT_CHR_F_WRITE_ENC | BLE_GATT_CHR_F_WRITE_AUTHEN;
     memset(s_chrs, 0, sizeof(s_chrs));
     memset(s_svcs, 0, sizeof(s_svcs));
     s_chrs[0].uuid = &UUID_REQ.u;
@@ -177,14 +177,13 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
             ble_gap_terminate(ev->passkey.conn_handle, BLE_ERR_AUTH_FAIL);
             return 0;
         }
-        if (ev->passkey.params.action == BLE_SM_IOACT_DISP && s_passkey >= 0) {
-            struct ble_sm_io io = { .action = BLE_SM_IOACT_DISP, .passkey = (uint32_t)s_passkey };
+        if (ev->passkey.params.action == BLE_SM_IOACT_DISP) {
+            struct ble_sm_io io = { .action = BLE_SM_IOACT_DISP, .passkey = s_passkey };
             ble_sm_inject_io(ev->passkey.conn_handle, &io);
         }
         return 0;
 
     case BLE_GAP_EVENT_ENC_CHANGE:
-        if (s_passkey < 0) return 0;
         if (ev->enc_change.status == 0) { s_pair_fails = 0; return 0; }
         if (++s_pair_fails >= PAIR_FAILS) {
             s_pair_fails = 0;
@@ -231,12 +230,56 @@ static void advertise(void)
     if (rc != 0 && rc != BLE_HS_EALREADY) ESP_LOGW(TAG, "advertising failed: %d", rc);
 }
 
+/* ------------------------------------------------------------------ scanning */
+
+static ble_link_mfg_fn s_mfg;
+static volatile bool   s_scan_want, s_synced;
+
+static void scan_start(void);
+
+static int scan_event(struct ble_gap_event *ev, void *arg)
+{
+    (void)arg;
+    if (ev->type == BLE_GAP_EVENT_DISC) {
+        struct ble_hs_adv_fields f;
+        if (ble_hs_adv_parse_fields(&f, ev->disc.data, ev->disc.length_data) == 0 && f.mfg_data &&
+            f.mfg_data_len >= 2 && s_mfg)
+            s_mfg(f.mfg_data, f.mfg_data_len);
+    } else if (ev->type == BLE_GAP_EVENT_DISC_COMPLETE && s_scan_want) {
+        scan_start();
+    }
+    return 0;
+}
+
+static void scan_start(void)
+{
+    struct ble_gap_disc_params p;
+    memset(&p, 0, sizeof(p));
+    p.passive = 1;                      /* listen only: nothing is sent */
+    p.itvl = 512;                       /* every 320 ms ... */
+    p.window = 64;                      /* ... listen 40 ms: the advertising and connections go on */
+    p.filter_duplicates = 0;            /* every advertisement: the values change */
+    int rc = ble_gap_disc(s_own_addr_type, BLE_HS_FOREVER, &p, scan_event, NULL);
+    if (rc != 0 && rc != BLE_HS_EALREADY) ESP_LOGW(TAG, "scan start failed: %d", rc);
+}
+
+void ble_link_scan(bool on, ble_link_mfg_fn fn)
+{
+    s_mfg = fn;
+    s_scan_want = on;
+    if (!s_synced) return;
+    if (on && !ble_gap_disc_active()) scan_start();
+    else if (!on && ble_gap_disc_active()) ble_gap_disc_cancel();
+}
+
 static void on_sync(void)
 {
     ble_hs_util_ensure_addr(0);
     ble_hs_id_infer_auto(0, &s_own_addr_type);
+    s_synced = true;
     advertise();
-    ESP_LOGI(TAG, "advertising as %s%s", s_name, s_passkey >= 0 ? " (passkey pairing)" : "");
+    if (s_scan_want) scan_start();
+    ESP_LOGI(TAG, "advertising as %s (passkey pairing)", s_name);
 }
 
 static void on_reset(int reason)
@@ -253,12 +296,32 @@ static void host_task(void *arg)
 
 /* ------------------------------------------------------------------ API */
 
-void ble_link_init(const char *name, int32_t passkey, ble_link_rx_fn rx, ble_link_gone_fn gone)
+/* The pairings were made with the passkey of their time: after a change of passkey they
+ * are forgotten, so every device has to pair with the new one. The passkey the stored
+ * pairings belong to is kept next to them (NVS "ble_pin"). */
+static void forget_pairings_if_new_pin(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("ble_pin", NVS_READWRITE, &h) != ESP_OK) return;
+    int32_t was = -1;
+    nvs_get_i32(h, "pin", &was);
+    if (was != (int32_t)s_passkey) {
+        if (was >= 0) {                                 /* unknown before (first start): keep them */
+            int rc = ble_store_clear();
+            ESP_LOGW(TAG, "passkey changed: all pairings forgotten (%d)", rc);
+        }
+        nvs_set_i32(h, "pin", (int32_t)s_passkey);
+        nvs_commit(h);
+    }
+    nvs_close(h);
+}
+
+void ble_link_init(const char *name, uint32_t passkey, ble_link_rx_fn rx, ble_link_gone_fn gone)
 {
     s_tx_lock = xSemaphoreCreateMutex();
     s_rx = rx;
     s_gone = gone;
-    s_passkey = passkey;
+    s_passkey = passkey % 1000000u;
     strlcpy(s_name, name, sizeof(s_name));
 
     esp_err_t e = nimble_port_init();
@@ -267,17 +330,12 @@ void ble_link_init(const char *name, int32_t passkey, ble_link_rx_fn rx, ble_lin
     ble_hs_cfg.sync_cb = on_sync;
     ble_hs_cfg.reset_cb = on_reset;
     ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
-    if (passkey >= 0) {
-        ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_DISP_ONLY;
-        ble_hs_cfg.sm_bonding = 1;
-        ble_hs_cfg.sm_mitm = 1;
-        ble_hs_cfg.sm_sc = 1;
-        ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
-        ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
-    } else {
-        ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_NO_IO;
-        ble_hs_cfg.sm_bonding = 0;
-    }
+    ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_DISP_ONLY;
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_mitm = 1;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
 
     ble_svc_gap_init();
     ble_svc_gatt_init();
@@ -287,6 +345,7 @@ void ble_link_init(const char *name, int32_t passkey, ble_link_rx_fn rx, ble_lin
     if (rc != 0) { ESP_LOGE(TAG, "GATT setup failed: %d", rc); return; }
     ble_svc_gap_device_name_set(s_name);
     ble_store_config_init();
+    forget_pairings_if_new_pin();
     nimble_port_freertos_init(host_task);
 }
 

@@ -1,0 +1,135 @@
+/* app/values.js -- formatting values for the screens, efficiency.
+ * Part of the display's app.js: tools/build_web.py joins web/app/*.js in the order of
+ * its APP_PARTS into one script (one scope). */
+
+/* ---------------------------------------------------------------- formatting */
+
+function fmt(x, dec) {
+    if (x === null || x === undefined || Number.isNaN(x)) return '--';
+    if (dec < 0) return '0x' + (x >>> 0).toString(16).toUpperCase().padStart(4, '0');
+    return x.toFixed(dec);
+}
+/* power in the chosen unit */
+const fmtP = (w) => (cfg.pwr === 'kW' ? (w / 1000).toFixed(Math.abs(w) >= 9950 ? 0 : 1) : w.toFixed(0));
+
+function setB(el, text, fresh) {
+    if (!el) return;
+    if (el.textContent !== text) el.textContent = text;
+    el.classList.toggle('stale', !fresh);
+}
+function stateClass(el, st) {
+    if (!el) return;
+    for (const c of Array.from(el.classList)) if (c.startsWith('s-')) el.classList.remove(c);
+    el.classList.add('s-' + st);
+}
+
+/** a card value as text: { text, fresh } */
+function nodeValue(card, k) {
+    let r, text;
+    if (k === 'sog') { r = gpsSpeed(); text = r ? r.v.toFixed(1) : '--'; }
+    else if (k === 'power') { r = power(card.id); text = r ? fmtP(r.v) : '--'; }
+    else { r = val(card.id, NF[k].sigs[0]); text = r ? fmt(r.v, NF[k].dec) : '--'; }
+    return { text, fresh: !!(r && r.fresh) };
+}
+function batValue(k) {
+    if (k === 'sog') { const r = gpsSpeed(); return { text: r ? r.v.toFixed(1) : '--', fresh: !!(r && r.fresh) }; }
+    const st = bmsState(), b = linkState === 'up' && link && link.bms, fresh = st !== 'off' && st !== 'nolink';
+    const has = (bit) => b && (b.have & bit), has2 = (bit) => b && (b.have2 & bit);
+    const T = (ok, f) => ({ text: ok ? f() : '--', fresh });
+    switch (k) {
+    case 'soc':   return T(has(0x20), () => b.soc.toFixed(0));
+    case 'power': return T(has(0x10), () => fmtP(-b.current * b.voltage));
+    case 'out':   return T(has(0x10), () => (-b.current).toFixed(1));
+    case 'v':     return T(has(0x10), () => b.voltage.toFixed(1));
+    case 'tmax':  return T(has(0x04), () => String(b.tempMax));
+    case 'tmin':  return T(has(0x04), () => String(b.tempMin));
+    case 'cmin':  return T(has(0x02), () => String(b.cellMinMv));
+    case 'cmax':  return T(has(0x02), () => String(b.cellMaxMv));
+    case 'cdiff': return T(has(0x02), () => String(b.cellMaxMv - b.cellMinMv));
+    case 'rem':   return T(has2(0x80), () => b.remainingAh.toFixed(0));
+    case 'empty': return T(has2(0x10), () => String(b.minToEmpty));
+    default:      return { text: '--', fresh: false };
+    }
+}
+
+function chgValue(k) {
+    const b = link && link.bms, on = chargerOn(b) && linkState === 'up';
+    const T = (ok, f) => ({ text: ok ? f() : '--', fresh: on });
+    switch (k) {
+    case 'a':    return T(on, () => b.chgA.toFixed(1));
+    case 'p':    return T(on, () => fmtP(b.chgA * b.chgV));
+    case 'v':    return T(on, () => b.chgV.toFixed(1));
+    case 'soc':  return batValue('soc');
+    case 'maxa': return T(on && (b.chgFlags & CHG_FLAG.COMMAND), () => b.chgMaxA.toFixed(1));
+    case 'maxv': return T(on && (b.chgFlags & CHG_FLAG.COMMAND), () => b.chgMaxV.toFixed(1));
+    case 'v12': return { text: vicOn(b) && Number.isFinite(b.vicV) ? b.vicV.toFixed(2) : '--', fresh: vicOn(b) };
+    case 'a12': return { text: vicOn(b) && Number.isFinite(b.vicA) ? b.vicA.toFixed(1) : '--', fresh: vicOn(b) };
+    case 's12': return { text: vicOn(b) ? (VIC_STATE[b.vicState] || String(b.vicState)) + (b.vicError ? ' \u26A0 ' + b.vicError : '') : '--', fresh: vicOn(b) };
+    default:     return { text: '--', fresh: false };
+    }
+}
+
+/* ---- efficiency: power from the battery's shunt (Batrium) when there is one, else the
+ * thrusters' battery power; speed from the GPS. Energy per distance is smoothed (about a
+ * minute); at standstill the average of earlier runs (kept on the tablet) is used for the
+ * range. Energy left: the Batrium's remaining Ah x voltage. */
+const eff = { whkm: null, t: 0, hist: stored('effHist', { wh: 0, m: 0 }) };
+if (!(eff.hist.wh >= 0 && eff.hist.m >= 0)) eff.hist = { wh: 0, m: 0 };
+function usedPower() {
+    const b = linkState === 'up' && link && link.bms;
+    if (b && b.present && (b.have & 0x10)) return { w: -b.current * b.voltage, src: 'battery' };
+    let w = null;
+    for (const c of nodeCards()) { const p = power(c.id); if (p && p.fresh) w = (w || 0) + p.v; }
+    return w === null ? null : { w, src: 'thrusters' };
+}
+function energyLeftWh() {
+    const b = linkState === 'up' && link && link.bms;
+    if (!b || !b.present) return null;
+    if ((b.have2 & 0x80) && (b.have & 0x10)) return b.remainingAh * b.voltage;
+    if ((b.have & 0x20) && (b.have2 & 0x80) && (b.have & 0x10)) return b.soc / 100 * b.nominalAh * b.voltage;
+    return null;
+}
+function effTick() {
+    const now = Date.now(), dt = eff.t ? (now - eff.t) / 1000 : 0;
+    eff.t = now;
+    const p = usedPower(), g = gpsSpeed();
+    const mps = g && g.fresh && gps.fix ? gps.fix.speed : null;
+    if (!p || mps === null || dt <= 0 || dt > 5) return;
+    if (mps > 0.5 && p.w > 0) {
+        const whPerM = p.w / mps / 3600, a = Math.min(1, dt / 60);
+        eff.whkm = eff.whkm === null ? whPerM * 1000 : eff.whkm + a * (whPerM * 1000 - eff.whkm);
+        eff.hist.wh += p.w * dt / 3600; eff.hist.m += mps * dt;
+        if (eff.hist.m > 500000) { eff.hist.wh /= 2; eff.hist.m /= 2; }     /* the last few hundred km count */
+        if ((effTick.n = (effTick.n || 0) + 1) % 30 === 0) localStorage.setItem('effHist', JSON.stringify(eff.hist));
+    }
+}
+function effValue(k) {
+    const p = usedPower(), left = energyLeftWh();
+    const typical = eff.hist.m > 2000 ? eff.hist.wh / eff.hist.m * 1000 : null;
+    const whkm = eff.whkm !== null && gps.fix && gps.fix.speed > 0.5 ? eff.whkm : typical;
+    const perUnit = cfg.spd === 'kn' ? 1.852 : 1;                    /* Wh per NM, NM */
+    const T = (ok, f) => ({ text: ok ? f() : '--', fresh: !!ok });
+    switch (k) {
+    case 'whkm': return T(whkm, () => (whkm * perUnit).toFixed(0));
+    case 'range': return T(whkm && left, () => (left / whkm / perUnit).toFixed(left / whkm / perUnit < 10 ? 1 : 0));
+    case 'tte': {
+        if (!left || !p || p.w < 30) return T(false);
+        const min = Math.round(left / p.w * 60);
+        return T(true, () => (min < 60 ? `${min} min` : `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')} h`));
+    }
+    case 'pow': return T(p, () => fmtP(p.w));
+    case 'left': return T(left, () => (left / 1000).toFixed(1));
+    case 'sog': return batValue('sog');
+    default: return T(false);
+    }
+}
+
+/* Which cards are on the home screen now: the charger only while it is on, and then in
+ * place of the thrusters when they are all off (otherwise in addition). */
+function visibleCards() {
+    const cs = chargerState();
+    const chg = cfg.cards.some((c) => c.type === 'charger' && c.show !== false) && cs !== 'off' && cs !== 'nolink';
+    const nodesOff = nodeCards().every((c) => !['on', 'warn', 'fault', 'starting'].includes(nodeState(c.id)));
+    return cfg.cards.map((c) => (c.type === 'charger' ? chg && c.show !== false
+        : c.type === 'battery' || c.type === 'efficiency' ? c.show !== false : !(chg && nodesOff)));
+}

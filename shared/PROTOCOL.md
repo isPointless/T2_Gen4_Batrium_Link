@@ -218,7 +218,8 @@ The same settings as the console, with the same ranges. Each is saved at once.
 | 17 | pdo | 1 | 0–1 | read the controllers' TPDO set-ups when they come online; values from PDOs that arrive are not polled |
 | 18 | chglisten | 5 | 2–120 | charger check: listen this many s, then sleep again unless the charger or the thrusters were heard |
 | 19 | sleepconn | 0 | 0–1 | 1 = deep sleep also while a client is connected |
-| 20 | blepin | 654321 | 0–1000000 | BLE pairing passkey (6 digits); 1000000 = off (no pairing); the device restarts (status 9) |
+| 21–24 | vickey0–vickey3 | 0 | 32 bits each | the 12 V charger's (Victron) Instant Readout key, 16 bytes, bytes 0–3 … 12–15 big-endian; all 0 = off |
+| 20 | blepin | 654321 | 0–999999 | BLE pairing passkey (6 digits; always required); the device restarts (status 9) and forgets all pairings |
 
 A client can only read and change the passkey once it is connected, i.e. paired when a
 passkey is set. Setting 16 was `bmsperiod` (wake-up only while the battery bus was busy)
@@ -272,3 +273,22 @@ update.
 
 **Speed:** with acknowledged writes and a 247-byte MTU, about 5 kB/s, so a ~680 kB image
 takes about 2½ minutes. `gen4link.js`: `updateFirmware(bytes, onProgress)`.
+
+
+## BMS message: the 12 V charger block (since 1.3.2)
+
+Appended after the charger block, 16 bytes; absent from older devices (decoders take it
+only when all 16 bytes are there):
+
+| Bytes | Field | Meaning |
+|---|---|---|
+| 1 | vic_flags | 1 = heard within the last 10 s |
+| 4 | vic_age_ms | since its last advertisement; 0xFFFFFFFF never |
+| 1 | vic_state | Victron charge state (0 off, 3 bulk, 4 absorption, 5 float, 6 storage, …) |
+| 1 | vic_error | Victron error code, 0 = none |
+| 4 | vic_v | output 1 voltage, float32; NaN unknown |
+| 4 | vic_a | output 1 current, float32; NaN unknown |
+| 1 | vic_temp | °C, int8; 127 unknown |
+
+The T2 link reads the charger's Instant Readout advertisements (Bluetooth LE, receive only,
+AES-128-CTR with the key of settings 21–24), only while the TC charger is heard.

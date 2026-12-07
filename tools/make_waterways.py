@@ -4,15 +4,28 @@
 Input: OpenStreetMap waterway lines as GeoJSON sequence, from a Geofabrik extract:
     osmium tags-filter netherlands-latest.osm.pbf w/waterway=canal,river,fairway,tidal_channel -o ww.osm.pbf
     osmium export ww.osm.pbf -f geojsonseq --geometry-types=linestring -o ww.geojsonseq
-    python3 -I tools/make_waterways.py ww.geojsonseq release/map/nl-waterways-<date>.json.gz
+    osmium tags-filter netherlands-latest.osm.pbf w/bridge w/man_made=bridge -o br.osm.pbf
+    osmium export br.osm.pbf -f geojsonseq -o br.geojsonseq
+    python3 -I tools/fis_openings.py fis.json
+    python3 -I tools/make_waterways.py ww.geojsonseq release/map/nl-waterways-<date>.json.gz [br.geojsonseq] [--fis fis.json]
 (tools/make_map.sh does all of it.)
+
+Bridges: where a bridge (a road, railway or path with bridge=*, or man_made=bridge) crosses
+a waterway, a bridge point: name (bridge:name, else "bridge <bridge:ref>", else the road's
+name), its number, and the clearance under it when known (seamark:bridge:clearance_height;
+not maxheight: that limits the traffic on the bridge). Crossings within 15 m on the same
+stretch are one bridge (two carriageways, a footpath beside a road).
+
+FIS (Rijkswaterstaat, tools/fis_openings.py): every bridge opening within 40 m of a
+stretch gives every OSM bridge within 30 m of it its clearance and width, or
+becomes a bridge of its own. FIS is the better source for clearances: OSM rarely has them.
 
 The network: waterways meet where OSM ways share a node; each piece between two such
 junctions is an edge with its length and direction. Kept: canals, rivers, fairways and
 tidal channels that boats may use (not boat=no / motorboat=no / private). Direction:
 oneway=yes or oneway:boat=yes (one-way canals, e.g. in Amsterdam), -1 for the other way;
 oneway:boat=no overrides oneway. Per waterway it keeps what is known: name, CEMT class,
-speed limit, width, depth, height limit (often unknown).
+speed limit, width, depth, height limit, draft limit (often unknown).
 
 Output (gzip JSON, compact): {
   "v": 1, "date": "...", "attribution": "...",
@@ -20,7 +33,10 @@ Output (gzip JSON, compact): {
   "edges": [[a, b, length_m, way, dir, [dlon, dlat, ...]], ...]
             dir 0 both ways, 1 only a->b, 2 only b->a; the shape between a and b as
             1e-6 degree steps from a
-  "ways":  [[name, cemt, maxspeed, width, depth, maxheight], ...]
+  "ways":  [[name, cemt, maxspeed, width, depth, maxheight, maxdraft], ...]
+  "bridges": [[lon*1e6, lat*1e6, edge, name, ref, clearance_m or null, width_m or null, movable 0/1, "osm"|"fis",
+               (FIS only:) [[clearance, width, movable, other clearance], ...] per opening, reference level], ...]
+             clearance/width/movable: the lowest clearance, the widest opening, whether one opens
 }
 """
 import gzip
@@ -71,6 +87,214 @@ def read(path):
             yield t, g["coordinates"]
 
 
+def seg_cross(p1, p2, q1, q2):
+    """Intersection point of two segments (lon, lat), or None."""
+    d = (p2[0] - p1[0]) * (q2[1] - q1[1]) - (p2[1] - p1[1]) * (q2[0] - q1[0])
+    if d == 0:
+        return None
+    t = ((q1[0] - p1[0]) * (q2[1] - q1[1]) - (q1[1] - p1[1]) * (q2[0] - q1[0])) / d
+    u = ((q1[0] - p1[0]) * (p2[1] - p1[1]) - (q1[1] - p1[1]) * (p2[0] - p1[0])) / d
+    if 0 <= t <= 1 and 0 <= u <= 1:
+        return (p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1]))
+    return None
+
+
+def clearance(t):
+    for k in ("seamark:bridge:clearance_height", "seamark:bridge:clearance_height_closed"):
+        v = t.get(k)
+        if v:
+            try:
+                return round(float(v.replace(",", ".").split()[0]), 2)
+            except ValueError:
+                pass
+    return None
+
+
+def add_bridges(net, src):
+    """Bridge points where bridge ways cross the network's edges."""
+    nodes, edges = net["nodes"], net["edges"]
+    cell = 0.002
+    grid = {}
+    shapes = []
+    for k, (a, b, _, _, _, steps) in enumerate(edges):
+        x, y = nodes[2 * a], nodes[2 * a + 1]
+        pts = [(x / 1e6, y / 1e6)]
+        for i in range(0, len(steps), 2):
+            x += steps[i]
+            y += steps[i + 1]
+            pts.append((x / 1e6, y / 1e6))
+        pts.append((nodes[2 * b] / 1e6, nodes[2 * b + 1] / 1e6))
+        shapes.append(pts)
+        for i in range(1, len(pts)):
+            x0, x1 = sorted((pts[i - 1][0], pts[i][0]))
+            y0, y1 = sorted((pts[i - 1][1], pts[i][1]))
+            for gx in range(int(x0 // cell), int(x1 // cell) + 1):
+                for gy in range(int(y0 // cell), int(y1 // cell) + 1):
+                    grid.setdefault((gx, gy), []).append((k, i))
+    found = []                                         # (edge, lon, lat, name, ref, clearance)
+    with open(src, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip().strip("\x1e")
+            if not line:
+                continue
+            ft = json.loads(line)
+            t = ft.get("properties") or {}
+            g = ft.get("geometry") or {}
+            if t.get("bridge") in (None, "no", "aqueduct") and t.get("man_made") != "bridge":
+                continue
+            if "waterway" in t:
+                continue
+            cs = g.get("coordinates")
+            if g.get("type") == "Polygon":
+                cs = cs[0]
+            elif g.get("type") != "LineString":
+                continue
+            name = t.get("bridge:name") or (f"bridge {t['bridge:ref']}" if t.get("bridge:ref") else "") or t.get("name", "")
+            for i in range(1, len(cs)):
+                p1, p2 = cs[i - 1], cs[i]
+                x0, x1 = sorted((p1[0], p2[0]))
+                y0, y1 = sorted((p1[1], p2[1]))
+                seen = set()
+                for gx in range(int(x0 // cell), int(x1 // cell) + 1):
+                    for gy in range(int(y0 // cell), int(y1 // cell) + 1):
+                        for k, j in grid.get((gx, gy), ()):
+                            if (k, j) in seen:
+                                continue
+                            seen.add((k, j))
+                            q = seg_cross(p1, p2, shapes[k][j - 1], shapes[k][j])
+                            if q:
+                                found.append((k, q[0], q[1], name, t.get("bridge:ref", ""), clearance(t),
+                                              bool(t.get("bridge:name"))))
+    # one bridge per stretch within 15 m: keep a real bridge name, the lowest clearance
+    found.sort(key=lambda b: (b[0], b[1], b[2]))
+    out = []
+    for b in found:
+        m = next((o for o in out[-8:] if o[0] == b[0] and meters((o[1], o[2]), (b[1], b[2])) < 15), None)
+        if m is None:
+            out.append(list(b))
+            continue
+        if b[6] and not m[6]:
+            m[3], m[6] = b[3], True
+        if not m[4] and b[4]:
+            m[4] = b[4]
+        if b[5] is not None and (m[5] is None or b[5] < m[5]):
+            m[5] = b[5]
+    net["bridges"] = [[round(b[1] * 1e6), round(b[2] * 1e6), b[0], b[3], b[4], b[5], None, 0, "osm"] for b in out]
+    net["_shapes"] = shapes
+
+
+def nearest_on_edges(shapes, p, max_m):
+    """(edge, lon, lat, metres) of the nearest point of any stretch within max_m, or None."""
+    best = None
+    c = math.cos(math.radians(p[1]))
+    for k, pts in enumerate(shapes):
+        for i in range(1, len(pts)):
+            ax, ay = (pts[i - 1][0] - p[0]) * c, pts[i - 1][1] - p[1]
+            bx, by = (pts[i][0] - p[0]) * c, pts[i][1] - p[1]
+            dx, dy = bx - ax, by - ay
+            l2 = dx * dx + dy * dy
+            t = max(0.0, min(1.0, -(ax * dx + ay * dy) / l2)) if l2 else 0.0
+            d = math.hypot(ax + t * dx, ay + t * dy) * 111320
+            if d <= max_m and (best is None or d < best[3]):
+                best = (k, pts[i - 1][0] + t * (pts[i][0] - pts[i - 1][0]), pts[i - 1][1] + t * (pts[i][1] - pts[i - 1][1]), d)
+    return best
+
+
+def add_fis(net, path):
+    """FIS bridges (their openings: clearance, width, movable) onto the bridges of the network.
+
+    A bridge with several openings (a movable one and a fixed one beside it, say) keeps
+    them all: the app lets a boat through when one of them fits. Every OSM bridge within
+    30 m of the FIS bridge gets its openings (a bridge over a junction is on several
+    stretches); a FIS bridge without one is added at the nearest stretch."""
+    fis = json.load(open(path))["openings"]
+    shapes = net.get("_shapes")
+    if shapes is None:                                 # no OSM bridges given: shapes from the edges
+        add_bridges_shapes(net)
+        shapes = net["_shapes"]
+    # a coarse grid of the stretches so that each bridge only looks nearby
+    cell = 0.01
+    grid = {}
+    for k, pts in enumerate(shapes):
+        for x, y in pts:
+            grid.setdefault((int(x // cell), int(y // cell)), set()).add(k)
+    # and a fine grid of the bridges (0.001 deg = 70 m or more: 30 m is within the 3x3 cells)
+    bcell = 0.001
+    bgrid = {}
+
+    def bkey(b):
+        return (int(b[0] / 1e6 // bcell), int(b[1] / 1e6 // bcell))
+
+    for b in net["bridges"]:
+        bgrid.setdefault(bkey(b), []).append(b)
+    # the openings per FIS bridge (older files have no bridge id: each opening on its own)
+    groups = {}
+    for i, o in enumerate(fis):
+        if o.get("clearance") is None and o.get("width") is None and not o.get("movable"):
+            continue
+        groups.setdefault(o.get("bridge") or ("o", i), []).append(o)
+    matched = added = 0
+    for ops in groups.values():
+        ops.sort(key=lambda o: o.get("number") or 0)
+        best = None                                    # the stretch nearest to any of its openings
+        for o in ops:
+            p = (o["lon"], o["lat"])
+            ks = set()
+            gx, gy = int(p[0] // cell), int(p[1] // cell)
+            for ix in (gx - 1, gx, gx + 1):
+                for iy in (gy - 1, gy, gy + 1):
+                    ks |= grid.get((ix, iy), set())
+            for k in ks:
+                r = nearest_on_edges([shapes[k]], p, 40)
+                if r and (best is None or r[3] < best[3]):
+                    best = (k, r[1], r[2], r[3])
+        if not best:
+            continue
+        openings = [[o.get("clearance"), o.get("width"), 1 if o.get("movable") else 0, o.get("clearance_other")] for o in ops]
+        clrs = [x[0] for x in openings if x[0] is not None]
+        wids = [x[1] for x in openings if x[1] is not None]
+        # summary for older apps: the lowest clearance, the widest opening, movable if one is
+        clr, wid = (min(clrs) if clrs else None), (max(wids) if wids else None)
+        movable = 1 if any(x[2] for x in openings) else 0
+        name, ref = ops[0].get("name") or "", ops[0].get("reference") or ""
+        near = []                                      # OSM bridges within 30 m of any of its openings
+        for o in ops:
+            q = (o["lon"], o["lat"])
+            bx, by = int(q[0] // bcell), int(q[1] // bcell)
+            near += [b for ix in (bx - 1, bx, bx + 1) for iy in (by - 1, by, by + 1)
+                     for b in bgrid.get((ix, iy), ()) if meters((b[0] / 1e6, b[1] / 1e6), q) < 30 and b not in near]
+        if near:
+            for b in near:
+                if b[8] == "fis" and len(b) > 9:       # already has FIS openings: keep the nearer bridge's
+                    continue
+                b[5], b[6], b[7], b[8] = clr, wid, movable, "fis"
+                if not b[3]:
+                    b[3] = name
+                b[9:] = [openings, ref]
+            matched += 1
+        else:
+            b = [round(best[1] * 1e6), round(best[2] * 1e6), best[0], name, "", clr, wid, movable, "fis", openings, ref]
+            net["bridges"].append(b)
+            bgrid.setdefault(bkey(b), []).append(b)
+            added += 1
+    print(f"FIS: {matched} bridges onto OSM bridges, {added} added")
+
+
+def add_bridges_shapes(net):
+    nodes, edges = net["nodes"], net["edges"]
+    shapes = []
+    for a, b, _, _, _, steps in edges:
+        x, y = nodes[2 * a], nodes[2 * a + 1]
+        pts = [(x / 1e6, y / 1e6)]
+        for i in range(0, len(steps), 2):
+            x += steps[i]
+            y += steps[i + 1]
+            pts.append((x / 1e6, y / 1e6))
+        pts.append((nodes[2 * b] / 1e6, nodes[2 * b + 1] / 1e6))
+        shapes.append(pts)
+    net["_shapes"] = shapes
+
+
 def build(src):
     key = lambda c: (round(c[0] * 1e6), round(c[1] * 1e6))
     lines = list(read(src))
@@ -90,7 +314,7 @@ def build(src):
     ways, way_of, edges = [], {}, []
     for t, cs in lines:
         info = (t.get("name", ""), t.get("CEMT", ""), t.get("maxspeed:boat") or t.get("maxspeed", ""),
-                t.get("width", ""), t.get("depth", ""), t.get("maxheight", ""))
+                t.get("width", ""), t.get("depth", ""), t.get("maxheight", ""), t.get("maxdraft", ""))
         if info not in way_of:
             way_of[info] = len(ways)
             ways.append(list(info))
@@ -116,15 +340,27 @@ def build(src):
 
 
 def main(argv):
-    if len(argv) != 2:
+    fis = None
+    if "--fis" in argv:
+        i = argv.index("--fis")
+        fis = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
+    if len(argv) not in (2, 3):
         sys.exit(__doc__)
     net = build(argv[0])
+    net["bridges"] = []
+    if len(argv) == 3:
+        add_bridges(net, argv[2])
+    if fis:
+        add_fis(net, fis)
+    net.pop("_shapes", None)
     data = json.dumps(net, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     with gzip.open(argv[1], "wb", compresslevel=9) as f:
         f.write(data)
     oneway = sum(1 for e in net["edges"] if e[4])
     print(f"{len(net['nodes']) // 2} junctions, {len(net['edges'])} edges ({oneway} one-way), "
-          f"{len(net['ways'])} waterways; {len(data) / 1e6:.1f} MB json -> {argv[1]}")
+          f"{len(net['ways'])} waterways, {len(net['bridges'])} bridges "
+          f"({sum(1 for b in net['bridges'] if b[5] is not None)} with a clearance); {len(data) / 1e6:.1f} MB json -> {argv[1]}")
 
 
 if __name__ == "__main__":

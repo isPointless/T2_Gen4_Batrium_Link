@@ -81,7 +81,8 @@ uint8_t ota_end(uint16_t conn, char *why, size_t n)
     if (s_next != s_size) { ota_abort(); return fail(why, n, "image incomplete"); }
     s_active = false;
     esp_err_t e = esp_ota_end(s_h);                      /* checks format, checksum, SHA-256 */
-    if (e != ESP_OK) return fail(why, n, e == ESP_ERR_OTA_VALIDATE_FAILED ? "image damaged" : esp_err_to_name(e));
+    if (e != ESP_OK) return fail(why, n, e == ESP_ERR_OTA_VALIDATE_FAILED
+                                 ? "refused: wrong or no signature" : esp_err_to_name(e));
     esp_app_desc_t d;
     if (esp_ota_get_partition_description(s_part, &d) != ESP_OK) return fail(why, n, "no app description");
     const esp_app_desc_t *me = esp_app_get_description();

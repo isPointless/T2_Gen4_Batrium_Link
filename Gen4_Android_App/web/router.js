@@ -1,11 +1,29 @@
 /*
  * router.js -- shortest route over the waterways (tools/make_waterways.py makes the
- * network): A* on the junctions, one-way stretches only in their direction.
+ * networks): A* on the junctions, one-way stretches only in their direction.
  *
- *   const net = new WaterNet(json)
- *   net.route([lon, lat], [lon, lat]) -> { coords: [[lon, lat], ...], meters, names: [...] } or null
- *   net.along(route, [lon, lat])       -> metres left on the route from the nearest point
- * Start and end are the nearest junctions or shape points of the network.
+ *   const net = new WaterNet([json, ...])          one or more networks (regions), joined
+ *                                                  where they share a point
+ *   net.route([lon, lat], [lon, lat]) -> { coords, meters, names, startOff, endOff } or null
+ *   net.routeVia([[lon, lat], ...])   -> the same through all points in order, plus legs[]
+ *   WaterNet.along(route, [lon, lat]) -> { left, off }: metres left from the nearest point
+ *   net.issues(route, boat)           -> where the boat ({ draft, beam, air } in m) doesn't
+ *                                        fit, as far as the data says (depth, width, bridges)
+ *   net.alternatives(points, boat)    -> the shortest route and, when the boat doesn't fit
+ *                                        it, the shortest one that avoids those places
+ *   net.stats(route)                  -> bridges passed, lowest known clearance, unknown ones,
+ *                                        narrowest and shallowest known stretch
+ *   net.overrides                     -> Map "lonE6,latE6" -> clearance (m) the user entered
+ * Bridges: OSM bridges over the water, with Rijkswaterstaat FIS openings (clearance above
+ * the reference level, width, movable; tools/make_waterways.py). A bridge lets the boat
+ * through when one of its openings does: a movable one (it opens) or a fixed one that is
+ * high and wide enough. Unknown clearances don't stop a route (they are counted in stats).
+ * route() and routeVia() take { blocked: (edge) => bool } to avoid stretches; a route
+ * lists the stretches it uses (edges).
+ *
+ * Start and end snap onto the nearest point *along* a waterway (not only its junctions),
+ * within the largest connected part of the network that has one nearby: small loose
+ * pieces (OSM waterways that stop short of the next one) don't capture a tap.
  */
 'use strict';
 
@@ -16,51 +34,324 @@ function geoMeters(a, b) {
 }
 
 class WaterNet {
-    constructor(j) {
-        this.ways = j.ways;
-        this.date = j.date;
-        const n = j.nodes.length / 2;
-        this.lon = new Float64Array(n); this.lat = new Float64Array(n);
-        for (let i = 0; i < n; i++) { this.lon[i] = j.nodes[2 * i] / 1e6; this.lat[i] = j.nodes[2 * i + 1] / 1e6; }
-        this.edges = j.edges;
-        /* adjacency: per node a list of [edge index, forward?] that may be travelled */
-        const adj = Array.from({ length: n }, () => []);
-        j.edges.forEach((e, k) => {
-            const [a, b, , , dir] = e;
-            if (dir !== 2) adj[a].push(k, 1);
-            if (dir !== 1) adj[b].push(k, 0);
+    constructor(jsons) {
+        const list = Array.isArray(jsons) ? jsons : [jsons];
+        /* join the networks: the same point (1e-6 degrees) is the same node */
+        const keyOf = new Map(), lon = [], lat = [], edges = [], ways = [], bridges = [];
+        for (const j of list) {
+            const map = new Int32Array(j.nodes.length / 2);
+            for (let i = 0; i < map.length; i++) {
+                const k = j.nodes[2 * i] + ',' + j.nodes[2 * i + 1];
+                let id = keyOf.get(k);
+                if (id === undefined) { id = lon.length; keyOf.set(k, id); lon.push(j.nodes[2 * i] / 1e6); lat.push(j.nodes[2 * i + 1] / 1e6); }
+                map[i] = id;
+            }
+            const w0 = ways.length, e0 = edges.length;
+            ways.push(...j.ways);
+            for (const e of j.edges) edges.push([map[e[0]], map[e[1]], e[2], e[3] + w0, e[4], e[5]]);
+            for (const b of j.bridges || []) {
+                const clr = b[5] === undefined ? null : b[5], width = b[6] === undefined ? null : b[6];
+                /* the openings (FIS); older files and OSM bridges: one, from the summary */
+                const openings = Array.isArray(b[9]) && b[9].length
+                    ? b[9].map((o) => ({ clr: o[0] === undefined ? null : o[0], width: o[1] === undefined ? null : o[1], movable: !!o[2], other: o[3] === undefined ? null : o[3] }))
+                    : [{ clr, width, movable: !!b[7], other: null }];
+                bridges.push({ key: b[0] + ',' + b[1], lon: b[0] / 1e6, lat: b[1] / 1e6, edge: b[2] + e0, name: b[3] || '', ref: b[4] || '',
+                    clr, width, movable: openings.some((o) => o.movable), src: b[8] || 'osm', openings, level: b[10] || '' });
+            }
+        }
+        this.ways = ways;
+        this.bridges = bridges;
+        this.overrides = new Map();
+        this.edgeBridges = new Map();
+        bridges.forEach((b, i) => { if (!this.edgeBridges.has(b.edge)) this.edgeBridges.set(b.edge, []); this.edgeBridges.get(b.edge).push(i); });
+        /* limits per waterway in metres (NaN = unknown): [width, depth, maxheight, maxdraft] */
+        this.limits = ways.map((w) => [WaterNet.len(w[3]), WaterNet.len(w[4]), WaterNet.len(w[5]), WaterNet.len(w[6])]);
+        this.date = list.map((j) => j.date).filter(Boolean).sort()[0] || '';
+        this.n = lon.length;
+        this.lon = Float64Array.from(lon); this.lat = Float64Array.from(lat);
+        this.edges = edges;
+        const adj = Array.from({ length: this.n }, () => []);
+        edges.forEach((e, k) => {
+            if (e[4] !== 2) adj[e[0]].push(k, 1);
+            if (e[4] !== 1) adj[e[1]].push(k, 0);
         });
         this.adj = adj;
-        this.n = n;
+        /* connected parts (ignoring direction) and their sizes */
+        const comp = new Int32Array(this.n).fill(-1), size = [];
+        for (let i = 0; i < this.n; i++) {
+            if (comp[i] >= 0) continue;
+            const c = size.length, st = [i];
+            let k = 0;
+            comp[i] = c;
+            while (st.length) {
+                const x = st.pop(); k++;
+                const l = adj[x];
+                for (let q = 0; q < l.length; q += 2) { const e = edges[l[q]], y = e[0] === x ? e[1] : e[0]; if (comp[y] < 0) { comp[y] = c; st.push(y); } }
+                for (const ek of this.inEdges(x)) { const e = edges[ek], y = e[0] === x ? e[1] : e[0]; if (comp[y] < 0) { comp[y] = c; st.push(y); } }
+            }
+            size.push(k);
+        }
+        this.comp = comp; this.compSize = size;
+        /* the shape of every edge, once, for snapping and drawing */
+        this.shapes = edges.map((e, k) => this.shapeOf(k));
     }
 
-    shape(k, forward) {
+    /* edges arriving at x that can't be left from x (one-way towards x): for the parts */
+    inEdges(x) {
+        if (!this._in) {
+            this._in = Array.from({ length: this.n }, () => []);
+            this.edges.forEach((e, k) => { if (e[4] === 1) this._in[e[1]].push(k); if (e[4] === 2) this._in[e[0]].push(k); });
+        }
+        return this._in[x];
+    }
+
+    /** two points of one bridge (the same name within 50 m): counted once */
+    static sameBridge(a, b) { return a === b || (!!a.name && a.name === b.name && geoMeters([a.lon, a.lat], [b.lon, b.lat]) < 50); }
+
+    /** a length tag ("1.5", "1,5 m", "2.40") in metres; NaN when unknown or not in metres */
+    static len(v) {
+        if (v === undefined || v === null || v === '') return NaN;
+        const m = /^\s*(\d+(?:[.,]\d+)?)\s*(m)?\s*$/i.exec(String(v));
+        return m ? parseFloat(m[1].replace(',', '.')) : NaN;
+    }
+
+    /** a bridge's openings as the planner uses them: the user's own clearance replaces the
+     *  fixed openings' (or is a fixed opening of its own when all of them open) */
+    openingsOf(b) {
+        if (!this.overrides.has(b.key)) return b.openings;
+        const u = +this.overrides.get(b.key);
+        if (!b.openings.some((o) => !o.movable)) return [...b.openings, { clr: u, width: null, movable: false, other: null, user: true }];
+        return b.openings.map((o) => (o.movable ? o : { ...o, clr: u, user: true }));
+    }
+
+    /** a bridge's clearance in m: the highest fixed opening (the user's own value first); null unknown */
+    clearance(b) {
+        let c = null;
+        for (const o of this.openingsOf(b)) if (!o.movable && o.clr !== null && (c === null || o.clr > c)) c = o.clr;
+        return c;
+    }
+
+    /** whether the boat gets through bridge b: null, or { kind: 'bridge' | 'bridgewidth', limit } */
+    bridgeIssue(b, boat) {
+        const os = this.openingsOf(b);
+        const high = (o) => o.movable || o.clr === null || !(boat.air > 0) || o.clr >= boat.air;
+        const wide = (o) => o.width === null || !(boat.beam > 0) || o.width >= boat.beam;
+        if (os.some((o) => high(o) && wide(o))) return null;
+        if (!os.some(high)) return { kind: 'bridge', limit: Math.max(...os.map((o) => o.clr)) };
+        return { kind: 'bridgewidth', limit: Math.max(...os.filter(high).map((o) => o.width)) };
+    }
+
+    /** the points of the same bridge (OSM often has one per carriageway or crossing):
+     *  the same name within 40 m (unnamed: 15 m) */
+    twins(i) {
+        const b = this.bridges[i], out = [];
+        this.bridges.forEach((x, k) => {
+            if (x.name === b.name && geoMeters([x.lon, x.lat], [b.lon, b.lat]) < (b.name ? 40 : 15)) out.push(k);
+        });
+        return out;
+    }
+
+    /** reasons the boat may not fit through edge k ([] = fine or unknown) */
+    edgeIssues(k, boat) {
+        const [width, depth, height, maxdraft] = this.limits[this.edges[k][3]], out = [];
+        for (const i of this.edgeBridges.get(k) || []) {
+            const x = this.bridgeIssue(this.bridges[i], boat);
+            if (x) out.push({ ...x, bridge: i });
+        }
+        if (boat.draft > 0 && depth > 0 && depth < boat.draft) out.push({ kind: 'depth', limit: depth });
+        if (boat.draft > 0 && maxdraft > 0 && maxdraft < boat.draft) out.push({ kind: 'draft', limit: maxdraft });
+        if (boat.beam > 0 && width > 0 && width < boat.beam) out.push({ kind: 'width', limit: width });
+        if (boat.air > 0 && height > 0 && height < boat.air) out.push({ kind: 'height', limit: height });
+        return out;
+    }
+
+    /** stretches of a route where the boat may not fit: [{ name, kind, limit, point }] */
+    issues(route, boat) {
+        const out = [], seen = new Set(), seenB = [];
+        for (const k of route.edges || []) {
+            for (const x of this.edgeIssues(k, boat)) {
+                const b = x.bridge !== undefined ? this.bridges[x.bridge] : null;
+                const name = b ? (b.name || 'bridge') : this.ways[this.edges[k][3]][0] || 'unnamed waterway';
+                if (b) {                                                  /* one bridge's points once */
+                    if (seenB.some((y) => WaterNet.sameBridge(y, b))) continue;
+                    seenB.push(b);
+                } else {
+                    if (seen.has(name + x.kind)) continue;
+                    seen.add(name + x.kind);
+                }
+                const sh = this.shapes[k];
+                out.push({ name, kind: x.kind, limit: x.limit, point: b ? [b.lon, b.lat] : sh[Math.floor(sh.length / 2)], bridge: x.bridge });
+            }
+        }
+        return out;
+    }
+
+    /** what a route passes: bridges (fixed/movable, lowest known clearance, unknown), the
+     *  narrowest and shallowest known stretch */
+    stats(route) {
+        const seen = [], st = { bridges: 0, movable: 0, unknown: 0, low: null, narrow: null, shallow: null };
+        for (const k of route.edges || []) {
+            for (const i of this.edgeBridges.get(k) || []) {
+                const b = this.bridges[i];
+                if (seen.some((y) => WaterNet.sameBridge(y, b))) continue;
+                seen.push(b);
+                st.bridges++;
+                if (b.movable) { st.movable++; continue; }              /* it opens: no limit */
+                const c = this.clearance(b);
+                if (c === null) st.unknown++;
+                else if (!st.low || c < st.low.m) st.low = { m: c, name: b.name || 'bridge', lon: b.lon, lat: b.lat };
+                const w = Math.max(...this.openingsOf(b).map((o) => (o.width === null ? -1 : o.width)));
+                if (w >= 0 && (!st.narrow || w < st.narrow.m)) st.narrow = { m: w, name: b.name || 'bridge', lon: b.lon, lat: b.lat };
+            }
+            const [width, depth] = this.limits[this.edges[k][3]], wname = this.ways[this.edges[k][3]][0] || 'unnamed waterway';
+            if (width > 0 && (!st.narrow || width < st.narrow.m)) { const sh = this.shapes[k]; st.narrow = { m: width, name: wname, lon: sh[0][0], lat: sh[0][1] }; }
+            if (depth > 0 && (!st.shallow || depth < st.shallow.m)) { const sh = this.shapes[k]; st.shallow = { m: depth, name: wname, lon: sh[0][0], lat: sh[0][1] }; }
+        }
+        return st;
+    }
+
+    /** the nearest bridge within max metres of p: index or -1 */
+    nearestBridge(p, max) {
+        let best = -1, bd = max;
+        this.bridges.forEach((b, i) => { const d = geoMeters(p, [b.lon, b.lat]); if (d < bd) { bd = d; best = i; } });
+        return best;
+    }
+
+    /** what is known of a waterway (by the stretch nearest p within max metres) */
+    waterwayAt(p, max) {
+        const s = this.snap(p);
+        if (!s || s.meters > max) return null;
+        const w = this.edges[s.edge][3], name = this.ways[w][0];
+        const ks = name ? this.edges.map((e, k) => k).filter((k) => this.ways[this.edges[k][3]][0] === name) : [s.edge];
+        let minLon = 180, minLat = 90, maxLon = -180, maxLat = -90, length = 0, oneway = false, bridges = 0;
+        for (const k of ks) {
+            for (const q of this.shapes[k]) { minLon = Math.min(minLon, q[0]); maxLon = Math.max(maxLon, q[0]); minLat = Math.min(minLat, q[1]); maxLat = Math.max(maxLat, q[1]); }
+            length += this.edges[k][2];
+            if (this.edges[k][4]) oneway = true;
+            bridges += (this.edgeBridges.get(k) || []).length;
+        }
+        const [, cemt, maxspeed, width, depth, height, maxdraft] = this.ways[w];
+        return { name: name || '', cemt, maxspeed, width, depth, height, maxdraft, length, oneway, bridges,
+                 bounds: [minLon, minLat, maxLon, maxLat], edges: ks };
+    }
+
+    /** a filter for route(): avoid what the boat doesn't fit through */
+    blockerFor(boat) { return (k) => this.edgeIssues(k, boat).length > 0; }
+
+    /** the shortest route through the points and, when the boat doesn't fit somewhere on it,
+     *  the shortest that avoids every such stretch: [{ route, issues, fits }], the shortest
+     *  first; null when there is no way at all ({ failedLeg } as from routeVia) */
+    alternatives(points, boat) {
+        const r = this.routeVia(points);
+        if (!r || r.failedLeg) return r;
+        const out = [{ route: r, issues: this.issues(r, boat), kind: 'shortest' }];
+        if (out[0].issues.length) {
+            const s = this.routeVia(points, { blocked: this.blockerFor(boat) });
+            if (s && !s.failedLeg) out.push({ route: s, issues: this.issues(s, boat), kind: 'fits' });
+        }
+        return out;
+    }
+
+    shapeOf(k) {
         const [a, b, , , , steps] = this.edges[k];
         const pts = [[this.lon[a], this.lat[a]]];
         let x = Math.round(this.lon[a] * 1e6), y = Math.round(this.lat[a] * 1e6);
         for (let i = 0; i < steps.length; i += 2) { x += steps[i]; y += steps[i + 1]; pts.push([x / 1e6, y / 1e6]); }
         pts.push([this.lon[b], this.lat[b]]);
-        return forward ? pts : pts.reverse();
+        return pts;
     }
 
-    nearest(p) {
-        let best = -1, bd = Infinity;
-        const c = Math.cos(p[1] * Math.PI / 180);
-        for (let i = 0; i < this.n; i++) {
-            const dx = (this.lon[i] - p[0]) * c, dy = this.lat[i] - p[1], d = dx * dx + dy * dy;
-            if (d < bd) { bd = d; best = i; }
+    /* a grid of all segments (cells of GRID degrees), built once: snapping only looks nearby */
+    grid() {
+        if (this._grid) return this._grid;
+        const G = WaterNet.GRID, g = new Map();
+        this.shapes.forEach((sh, k) => {
+            for (let i = 1; i < sh.length; i++) {
+                const x0 = Math.floor(Math.min(sh[i - 1][0], sh[i][0]) / G), x1 = Math.floor(Math.max(sh[i - 1][0], sh[i][0]) / G);
+                const y0 = Math.floor(Math.min(sh[i - 1][1], sh[i][1]) / G), y1 = Math.floor(Math.max(sh[i - 1][1], sh[i][1]) / G);
+                for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+                    const key = x + ',' + y;
+                    let l = g.get(key);
+                    if (!l) g.set(key, (l = []));
+                    l.push(k, i);
+                }
+            }
+        });
+        return (this._grid = g);
+    }
+
+    /** the nearest point on any edge: { edge, seg, t, point, meters, along } (along = metres from the edge's start) */
+    snap(p) {
+        const c = Math.cos(p[1] * Math.PI / 180), M = 111320, G = WaterNet.GRID, g = this.grid();
+        const cx = Math.floor(p[0] / G), cy = Math.floor(p[1] / G), cellM = G * M * c;   /* the narrower side */
+        const cand = [], seen = new Set();
+        const dist = (k, i) => {
+            const sh = this.shapes[k];
+            const ax = (sh[i - 1][0] - p[0]) * c, ay = sh[i - 1][1] - p[1], bx = (sh[i][0] - p[0]) * c, by = sh[i][1] - p[1];
+            const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+            const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+            const qx = ax + t * dx, qy = ay + t * dy;
+            return [Math.sqrt(qx * qx + qy * qy) * M, k, i, t];
+        };
+        /* rings of cells outward until nothing closer than what is needed can be further out:
+         * the nearest point, and everything within 3x its distance + 50 m (for the part rule) */
+        let need = Infinity;
+        for (let r = 0; r < 400; r++) {
+            for (let x = cx - r; x <= cx + r; x++) for (let y = cy - r; y <= cy + r; y++) {
+                if (Math.max(Math.abs(x - cx), Math.abs(y - cy)) !== r) continue;
+                const l = g.get(x + ',' + y);
+                if (!l) continue;
+                for (let q = 0; q < l.length; q += 2) {
+                    const key = l[q] * 65536 + l[q + 1];
+                    if (seen.has(key)) continue;
+                    seen.add(key);
+                    const d = dist(l[q], l[q + 1]);
+                    cand.push(d);
+                    if (d[0] * 3 + 50 < need) need = d[0] * 3 + 50;
+                }
+            }
+            if (cand.length && r * cellM > need) break;
         }
-        return best < 0 ? null : { node: best, meters: geoMeters(p, [this.lon[best], this.lat[best]]) };
+        if (!cand.length) return null;
+        cand.sort((x, y) => x[0] - y[0]);
+        /* prefer a large connected part: the nearest point of the largest part within
+         * 3x the distance of the very nearest (+50 m) */
+        const near = cand[0][0], lim = near * 3 + 50;
+        let best = cand[0];
+        for (const x of cand) {
+            if (x[0] > lim) break;
+            if (this.compSize[this.comp[this.edges[x[1]][0]]] > this.compSize[this.comp[this.edges[best[1]][0]]]) best = x;
+        }
+        const [d, k, i, t] = best, sh = this.shapes[k];
+        const point = [sh[i - 1][0] + t * (sh[i][0] - sh[i - 1][0]), sh[i - 1][1] + t * (sh[i][1] - sh[i - 1][1])];
+        let along = 0;
+        for (let q = 1; q < i; q++) along += geoMeters(sh[q - 1], sh[q]);
+        along += geoMeters(sh[i - 1], point);
+        return { edge: k, seg: i, point, meters: d, along: Math.min(along, this.edges[k][2]) };
     }
 
-    route(from, to) {
-        const s = this.nearest(from), t = this.nearest(to);
+    route(from, to, opts = {}) {
+        const blocked = opts.blocked || (() => false);
+        const s = this.snap(from), t = this.snap(to);
         if (!s || !t) return null;
-        const goal = [this.lon[t.node], this.lat[t.node]];
+        const es = this.edges[s.edge], et = this.edges[t.edge];
+        /* the same edge, in an allowed direction: straight along it */
+        if (s.edge === t.edge && ((t.along >= s.along && es[4] !== 2) || (t.along < s.along && es[4] !== 1))) {
+            const coords = this.partial(s.edge, s, t);
+            return { coords, meters: Math.abs(t.along - s.along), names: [this.ways[es[3]][0]].filter(Boolean),
+                     startOff: s.meters, endOff: t.meters, edges: [s.edge] };
+        }
+        /* sources: the ends of the start edge it may go to; targets: ends of the end edge it may come from */
+        const src = [];
+        if (es[4] !== 2) src.push([es[1], es[2] - s.along]);      /* towards b */
+        if (es[4] !== 1) src.push([es[0], s.along]);              /* towards a */
+        const tgt = new Map();
+        if (et[4] !== 2) tgt.set(et[0], t.along);                 /* from a along the edge */
+        if (et[4] !== 1) tgt.set(et[1], et[2] - t.along);         /* from b against it */
+        const goal = t.point;
         const h = (i) => geoMeters([this.lon[i], this.lat[i]], goal);
         const g = new Float64Array(this.n).fill(Infinity), via = new Int32Array(this.n).fill(-1), dirOf = new Int8Array(this.n);
-        const done = new Uint8Array(this.n);
-        const heap = [];                                   /* [f, node] binary heap */
+        const done = new Uint8Array(this.n), heap = [];
         const push = (f, i) => {
             heap.push([f, i]);
             let k = heap.length - 1;
@@ -82,35 +373,76 @@ class WaterNet {
             }
             return top;
         };
-        g[s.node] = 0;
-        push(h(s.node), s.node);
+        for (const [i, c] of src) if (c < g[i]) { g[i] = c; via[i] = -2; push(c + h(i), i); }
+        let best = Infinity, bestNode = -1;
         while (heap.length) {
-            const [, i] = pop();
+            const [f, i] = pop();
+            if (f >= best) break;
             if (done[i]) continue;
             done[i] = 1;
-            if (i === t.node) break;
+            if (tgt.has(i) && g[i] + tgt.get(i) < best) { best = g[i] + tgt.get(i); bestNode = i; }
             const list = this.adj[i];
             for (let q = 0; q < list.length; q += 2) {
                 const k = list[q], fwd = list[q + 1], e = this.edges[k];
+                if (blocked(k)) continue;
                 const j = fwd ? e[1] : e[0], ng = g[i] + e[2];
                 if (ng < g[j]) { g[j] = ng; via[j] = k; dirOf[j] = fwd; push(ng + h(j), j); }
             }
         }
-        if (!done[t.node]) return null;
-        /* walk back */
-        const parts = [], names = [];
-        for (let i = t.node; i !== s.node;) {
+        if (bestNode < 0) return null;
+        /* walk back to the start edge */
+        const parts = [], names = [], used = [t.edge];
+        let i = bestNode;
+        while (via[i] >= 0) {
             const k = via[i], fwd = dirOf[i] === 1;
-            parts.push(this.shape(k, fwd));
+            used.push(k);
+            const sh = this.shapes[k];
+            parts.push(fwd ? sh : sh.slice().reverse());
             const name = this.ways[this.edges[k][3]][0];
             if (name && names[names.length - 1] !== name) names.push(name);
             i = fwd ? this.edges[k][0] : this.edges[k][1];
         }
         parts.reverse(); names.reverse();
+        /* the first piece: from the start point to node i along the start edge; the last:
+         * from bestNode to the end point along the end edge */
+        const first = this.partial(s.edge, s, i === es[0] ? { along: 0, point: [this.lon[i], this.lat[i]], seg: 1, t: 0 } : null);
+        const last = this.partial(t.edge, bestNode === et[0] ? { along: 0, point: [this.lon[bestNode], this.lat[bestNode]], seg: 1, t: 0 } : null, t);
+        const sName = this.ways[es[3]][0], tName = this.ways[et[3]][0];
+        if (sName && names[0] !== sName) names.unshift(sName);
+        if (tName && names[names.length - 1] !== tName) names.push(tName);
         const coords = [];
-        for (const p of parts) coords.push(...(coords.length ? p.slice(1) : p));
-        if (!coords.length) coords.push([this.lon[s.node], this.lat[s.node]]);
-        return { coords, meters: g[t.node], names, startOff: s.meters, endOff: t.meters };
+        for (const p of [first, ...parts, last]) coords.push(...(coords.length ? p.slice(1) : p));
+        used.push(s.edge);
+        return { coords, meters: best, names, startOff: s.meters, endOff: t.meters, edges: used.reverse() };
+    }
+
+    /* points of edge k from snap a to snap b (null = the end that isn't the other) */
+    partial(k, a, b) {
+        const sh = this.shapes[k], L = this.edges[k][2];
+        const A = a || { along: L, point: sh[sh.length - 1], seg: sh.length - 1, t: 1 };
+        const B = b || { along: L, point: sh[sh.length - 1], seg: sh.length - 1, t: 1 };
+        const out = [A.point];
+        if (B.along >= A.along) { for (let q = A.seg; q < B.seg; q++) out.push(sh[q]); }
+        else { for (let q = A.seg - 1; q >= B.seg; q--) out.push(sh[q]); }
+        out.push(B.point);
+        return out;
+    }
+
+    /** through all points in order: legs joined */
+    routeVia(points, opts = {}) {
+        if (points.length < 2) return null;
+        const coords = [], names = [], legs = [], edges = [];
+        let meters = 0;
+        for (let i = 1; i < points.length; i++) {
+            const r = this.route(points[i - 1], points[i], opts);
+            if (!r) return { failedLeg: i };
+            edges.push(...r.edges);
+            coords.push(...(coords.length ? r.coords.slice(1) : r.coords));
+            for (const n of r.names) if (names[names.length - 1] !== n) names.push(n);
+            legs.push(r.meters);
+            meters += r.meters;
+        }
+        return { coords, meters, names, legs, edges };
     }
 
     /** metres left on a route from the point of it nearest to p */
@@ -120,8 +452,10 @@ class WaterNet {
         for (let i = 0; i < c.length; i++) { const d = geoMeters(p, c[i]); if (d < bd) { bd = d; best = i; } }
         let left = 0;
         for (let i = best + 1; i < c.length; i++) left += geoMeters(c[i - 1], c[i]);
-        return { left, off: bd };
+        return { left, off: bd, index: best };
     }
 }
+
+WaterNet.GRID = 0.005;                  /* degrees: about 350 x 550 m in the Netherlands */
 
 if (typeof module !== 'undefined') module.exports = { WaterNet, geoMeters };

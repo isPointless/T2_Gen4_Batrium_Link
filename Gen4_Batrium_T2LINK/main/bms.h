@@ -21,6 +21,14 @@ bool bms_snapshot(batrium_t *out);
 bool bms_charger(tc_charger_t *out);
 /* Any frame on the battery bus within max_age_ms (Batrium, charger or other). */
 bool bms_bus_active(uint32_t max_age_ms);
+
+/* 12 V charger (Victron Blue Smart, Instant Readout over BLE). Key all zero = off.
+ * bms_victron_tick (CAN task, about 1 s): listens over BLE only while the TC charger is
+ * heard (the two are on shore power together) and BLE is up. */
+#include "victron.h"
+void bms_victron_key(const uint8_t key[16]);
+void bms_victron_tick(bool ble_up);
+bool bms_victron(victron_ac_t *out, uint32_t *age_ms);   /* false: not heard lately */
 /* Frames received on the battery bus since start (any). */
 uint32_t bms_bus_frames(void);
 /* The state as a protocol message. */

@@ -3,7 +3,8 @@
 # build (https://docs.protomaps.com/basemaps/downloads), without processing the planet:
 # `pmtiles extract` fetches only the tiles of the region over HTTP.
 #
-#   tools/make_map.sh                    -> release/map/nl-<date>.pmtiles (the Netherlands, zoom 0-14)
+#   tools/make_map.sh                    -> per region on in tools/regions.txt (now: nl):
+#                                           release/map/nl-<date>.pmtiles (zoom 0-14)
 #                                           and release/map/nl-waterways-<date>.json.gz (routing)
 #   REGION=ams BBOX=4.75,52.30,5.05,52.43 MAXZOOM=15 tools/make_map.sh   (a small test map)
 #
@@ -17,12 +18,22 @@
 # and osmium (brew install osmium-tool / apt install osmium-tool).
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
-REGION=${REGION:-nl}
-GEOFABRIK=${GEOFABRIK:-europe/netherlands}
-WATERWAYS=${WATERWAYS:-1}
+# One region from the environment (REGION, BBOX, GEOFABRIK), or else every region that is
+# on in tools/regions.txt.
+if [ -z "$REGION" ]; then
+    : > "$root/release/map/latest.txt.all" 2>/dev/null || { mkdir -p "$root/release/map"; : > "$root/release/map/latest.txt.all"; }
+    grep -v '^[[:space:]]*#' "$root/tools/regions.txt" | grep -v '^[[:space:]]*$' | while read -r name bbox path; do
+        REGION="$name" BBOX="$bbox" GEOFABRIK="$path" "$0"
+        cat "$root/release/map/latest.txt" >> "$root/release/map/latest.txt.all"
+    done
+    mv "$root/release/map/latest.txt.all" "$root/release/map/latest.txt"
+    exit 0
+fi
 BBOX=${BBOX:-3.2,50.7,7.3,53.6}
 MAXZOOM=${MAXZOOM:-14}
 PMTILES=${PMTILES:-pmtiles}
+GEOFABRIK=${GEOFABRIK:-europe/netherlands}
+WATERWAYS=${WATERWAYS:-1}
 mkdir -p "$root/release/map"
 build=""
 for back in 0 1 2 3 4 5 6; do
@@ -43,8 +54,14 @@ if [ "$WATERWAYS" = 1 ]; then
     curl -sfL "https://download.geofabrik.de/$GEOFABRIK-latest.osm.pbf" -o "$tmp/region.osm.pbf"
     osmium tags-filter "$tmp/region.osm.pbf" w/waterway=canal,river,fairway,tidal_channel -o "$tmp/ww.osm.pbf"
     osmium export "$tmp/ww.osm.pbf" -f geojsonseq --geometry-types=linestring -o "$tmp/ww.geojsonseq"
+    osmium tags-filter "$tmp/region.osm.pbf" w/bridge w/man_made=bridge -o "$tmp/br.osm.pbf"
+    osmium export "$tmp/br.osm.pbf" -f geojsonseq -o "$tmp/br.geojsonseq"
     ww="$root/release/map/$REGION-waterways-$build.json.gz"
-    python3 -I "$root/tools/make_waterways.py" "$tmp/ww.geojsonseq" "$ww"
+    fis=""
+    if [ "$REGION" = nl ]; then                    # Rijkswaterstaat's bridge clearances (the Netherlands)
+        python3 -I "$root/tools/fis_openings.py" "$tmp/fis.json" && fis="--fis $tmp/fis.json"
+    fi
+    python3 -I "$root/tools/make_waterways.py" "$tmp/ww.geojsonseq" "$ww" "$tmp/br.geojsonseq" $fis
     echo "$ww" >> "$root/release/map/latest.txt"
     rm -r "$tmp"
 fi

@@ -141,6 +141,9 @@ size_t gp_encode(const gp_msg_t *m, uint8_t *buf, size_t cap)
         gp_w_u8(&w, m->u.bms.chg_flags); gp_w_u32(&w, m->u.bms.chg_age_ms);
         gp_w_f32(&w, m->u.bms.chg_v); gp_w_f32(&w, m->u.bms.chg_a); gp_w_u8(&w, m->u.bms.chg_status);
         gp_w_f32(&w, m->u.bms.chg_max_v); gp_w_f32(&w, m->u.bms.chg_max_a); gp_w_u8(&w, m->u.bms.chg_control);
+        gp_w_u8(&w, m->u.bms.vic_flags); gp_w_u32(&w, m->u.bms.vic_age_ms);
+        gp_w_u8(&w, m->u.bms.vic_state); gp_w_u8(&w, m->u.bms.vic_error);
+        gp_w_f32(&w, m->u.bms.vic_v); gp_w_f32(&w, m->u.bms.vic_a); gp_w_u8(&w, (uint8_t)m->u.bms.vic_temp);
         break;
     case GP_SETTINGS:
         if (m->u.settings.n > GP_MAX_ITEMS) return 0;
@@ -293,6 +296,11 @@ bool gp_decode(const uint8_t *msg, size_t len, gp_msg_t *m)
                 m->u.bms.chg_flags = r_u8(&r); m->u.bms.chg_age_ms = r_u32(&r);
                 m->u.bms.chg_v = r_f32(&r); m->u.bms.chg_a = r_f32(&r); m->u.bms.chg_status = r_u8(&r);
                 m->u.bms.chg_max_v = r_f32(&r); m->u.bms.chg_max_a = r_f32(&r); m->u.bms.chg_control = r_u8(&r);
+            }
+            if (r_more(&r, GP_BMS_VIC_BLOCK)) {             /* 12 V charger block */
+                m->u.bms.vic_flags = r_u8(&r); m->u.bms.vic_age_ms = r_u32(&r);
+                m->u.bms.vic_state = r_u8(&r); m->u.bms.vic_error = r_u8(&r);
+                m->u.bms.vic_v = r_f32(&r); m->u.bms.vic_a = r_f32(&r); m->u.bms.vic_temp = (int8_t)r_u8(&r);
             }
         }
         break;

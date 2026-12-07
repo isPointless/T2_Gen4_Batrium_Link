@@ -461,7 +461,7 @@ static void on_rx(uint16_t conn, const uint8_t *msg, size_t len)
     if (xQueueSend(s_reqq, &r, 0) != pdTRUE) ESP_LOGW(TAG, "request dropped (queue full)");
 }
 
-void remote_init(const char *name, int32_t passkey)
+void remote_init(const char *name, uint32_t passkey)
 {
     /* may start late (BLE off until there is traffic): push() tests s_evt, so it comes last */
     s_evt_lock = xSemaphoreCreateMutex();

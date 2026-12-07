@@ -33,10 +33,10 @@
   <section id="scr-map" class="screen" hidden>
     <div id="map-area">
       <div id="map-msg" hidden></div>
-      <div id="sog-badge" class="hole"><b>--</b><i></i><s>speed over ground</s></div>
+      <div id="sog-badge" class="hole"><b>--</b><i></i><em class="vsign big" data-sign hidden></em><s>speed over ground</s></div>
       <div id="route-panel" class="hole" hidden>
         <div id="route-text"></div>
-        <div class="btns"><button class="hbtn" id="route-clear">Clear route</button></div>
+        <div class="btns"><button class="hbtn" id="route-clear">Stop</button></div>
       </div>
       <div class="mapbtns">
         <button id="map-route" class="hbtn hole">Route</button>
@@ -46,6 +46,8 @@
       </div>
     </div>
     <div id="mapcards"></div>
+    <div id="pinlist" hidden></div>
+    <div id="infopanel" hidden></div>
   </section>
 
   <!-- ======================= thruster details -->
@@ -72,6 +74,7 @@
     <nav id="tabs">
       <button data-tab="basic" class="on">Basic</button>
       <button data-tab="display">Display</button>
+      <button data-tab="maps" class="app-only">Maps &amp; navigation</button>
       <button data-tab="advanced" class="app-only">Advanced</button>
       <button data-tab="system" class="app-only">Updates &amp; kiosk</button>
     </nav>
@@ -91,6 +94,8 @@
         <div class="set"><label>Speed from the tablet's GPS</label>
           <div class="seg" id="set-gps"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
         <p class="note" id="gps-note"></p>
+        <div class="set app-only"><label>Screen sleep<small>after this long without a touch while the boat is idle (thrusters off, not charging, no route): black screen, and the T2 link may sleep too</small></label>
+          <div class="seg" id="set-sleep"><button data-v="0">Never</button><button data-v="1">1 min</button><button data-v="3">3 min</button><button data-v="10">10 min</button></div></div>
         <div class="set"><label>Advanced motor parameters<small>thruster details: also cutbacks, modulation, voltages, status words, estimates</small></label>
           <div class="seg" id="set-adv"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
 
@@ -121,8 +126,11 @@
           drawing: docs/BOAT_DRAWING.md in the GitHub repository.</p>
 
         <h3>CARDS ON THE HOME SCREEN</h3>
+        <div class="set"><label>More cards than fit<small>smaller cards (the small figures go first), or full-size cards to scroll through</small></label>
+          <div class="seg" id="set-fit"><button data-v="fit">Make them fit</button><button data-v="scroll">Scroll</button></div></div>
         <div id="cardlist"></div>
         <div class="saverow"><button class="btn" id="btn-addnode">+ Add a thruster</button>
+          <button class="btn" id="btn-addeff">+ Add an efficiency card</button>
           <button class="btn" id="btn-defaults">Back to the defaults</button></div>
 
         <h3>BUS LOAD (ESTIMATE)</h3>
@@ -131,6 +139,33 @@
         <div class="saverow sticky"><span class="note" id="disp-msg"></span>
           <button class="btn" id="disp-undo" disabled>Undo</button>
           <button class="btn primary" id="disp-save" disabled>Save</button></div>
+      </div>
+
+      <!-- ---------------- maps & navigation (on this tablet) -->
+      <div class="tab" id="tab-maps" hidden>
+        <h3>NAVIGATION</h3>
+        <div class="set"><label>Planning speed<small>for times and arrival</small></label>
+          <div class="ctl"><span class="val" id="nav-speed-v"></span><input type="range" id="nav-speed" class="slider"></div></div>
+        <div class="set"><label>Arrival time from<small>dynamic: your average speed over the last 5 minutes while under way</small></label>
+          <div class="seg" id="nav-eta"><button data-v="fixed">Planning speed</button><button data-v="dynamic">Dynamic</button></div></div>
+        <div class="set"><label>New route when off the route<small>more than 60 m off for 10 s</small></label>
+          <div class="seg" id="nav-reroute"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
+
+        <h3>YOUR BOAT</h3>
+        <div class="set"><label>Draft, m<small>depth below the waterline; empty = not checked</small></label><input class="num" id="nav-draft" inputmode="decimal"></div>
+        <div class="set"><label>Beam, m<small>widest point</small></label><input class="num" id="nav-beam" inputmode="decimal"></div>
+        <div class="set"><label>Air draft, m<small>height above the waterline (bridges)</small></label><input class="num" id="nav-air" inputmode="decimal"></div>
+        <div class="set"><label>Margin under bridges<small>on top of the air draft: the data is for the normal water level, measured heights differ by some cm</small></label>
+          <div class="seg" id="nav-margin"><button data-v="0">None</button><button data-v="0.1">10 cm</button><button data-v="0.2">20 cm</button><button data-v="0.3">30 cm</button></div></div>
+        <p class="note">The route planner checks these against the depths, widths and bridge heights the map data
+          has, and offers a safe route when the shortest one may not fit. Much of the data is still missing
+          (OpenStreetMap); always keep an eye out yourself.</p>
+
+        <h3>MAP LAYERS</h3>
+        <div id="layers"></div>
+        <p class="note">Fewer layers draw faster. Routing always uses all waterway networks on the tablet.</p>
+        <div class="set"><label>Maps on the tablet</label><span class="val" id="map-files"></span></div>
+        <p class="note">Download maps under Updates &amp; kiosk (release "Map", over Wi-Fi). Several regions can be on the tablet; all are shown.</p>
       </div>
 
       <!-- ---------------- advanced: the T2 link's CAN and polling settings -->
@@ -184,6 +219,7 @@
 </main>
 
 <div id="toast" hidden></div>
+<div id="sleep" hidden></div>
 
 <div id="modal" hidden>
   <div class="box">

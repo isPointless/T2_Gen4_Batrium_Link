@@ -279,7 +279,7 @@ for the full list.
 | `bmskbit <kbit>`, `bmsbase <address>` | battery bus bit rate; Native 2.0 base address (0 = find) |
 | `quiet <0/1>` | send nothing on the thruster bus while nobody listens |
 | `sleep [on/off] [s]`, `sleepconn`, `bootdelay <s>`, `bmswake <s>`, `chgcheck <min>`, `chglisten <s>` | sleep, start-up delay, battery-bus wake-up, charger check |
-| `ble`, `ble pin <6 digits>`, `ble pin off` | Bluetooth state; pairing passkey |
+| `ble`, `ble pin <6 digits>` | Bluetooth state; pairing passkey (a new one forgets all pairings) |
 | `timeout`, `alive`, `probe`, `ident`, `fails`, `retry`, `faultlist` | polling tuning (see `help`) |
 | `config`, `config save`, `config reset` | show / store / reset the stored configuration |
 
@@ -322,7 +322,7 @@ Lines start with one letter, then the T2's time in ms:
 | `bmswake` | 120 | awake s after a battery-bus wake-up (0 = it can't wake it) |
 | `chgcheck` / `chglisten` | 5 / 5 | charger check: every … min, listen … s (0 = never) |
 | `bootdelay` | 10 | listen only for … s after a start |
-| `blepin` | 654321 | Bluetooth PIN, 6 digits (`ble pin <digits>` / `ble pin off`; restarts) |
+| `blepin` | 654321 | Bluetooth PIN, 6 digits, always required (`ble pin <digits>`; restarts and forgets all pairings) |
 
 All of these can be changed in the app too (Basic and Advanced tabs), with Save and a
 confirmation per setting.
@@ -480,6 +480,10 @@ its cards or tap **BOAT** to go back.
 - **Right:** the cards, a quarter of the width, with their big figures only. Tap one for
   its details.
 - **Panning** stops following the boat; **◎ Centre** follows it again. **+ / −** zoom.
+- **North up**, except while navigating: then the same button switches between **N North
+  up** and **⬆ Course up** (the map turns with the course; lit while on). Panning shows
+  **◎ Centre** again, which returns to the orientation you had. Stopping the route goes
+  back to north up.
 - **Offline:** the map is a file on the tablet (`nl-<date>.pmtiles`, about 830 MB for the
   Netherlands). Download it under Settings → Updates & kiosk → the release "Map". Over
   Wi-Fi only: the app refuses it on a metered connection (the boat's 4G router, a hotspot).
@@ -488,7 +492,61 @@ its cards or tap **BOAT** to go back.
   `.github/workflows/map.yml` (monthly; `tools/make_map.sh` does the same locally, also for
   another region). Water, waterways and their names, bridges (in amber), roads,
   buildings, places. Style and fonts are in the app (`assets/map`).
-- **Route:** tap **Route**, then the destination on the map. The shortest way over the
+- **Route planner:** tap **Route**: the cards make way for the pin list. Every tap on the map
+  adds a numbered pin; per pin: coordinates and leg distance, ↑ ↓ to reorder, × to remove.
+  The list (pins, routes, summary) scrolls; **Start**, **Clear** and **Close** stay at the
+  bottom right.
+  The route runs from the boat (without a GPS fix: from pin 1) through all pins in order.
+  It snaps a tap onto the nearest point *along* a waterway (not only its junctions).
+  **Start** begins the navigator: the cards come back; the panel shows the distance, time
+  and arrival left, the next pin, and **Stop**. Pins within 40 m count as passed; more than
+  60 m off the route for 10 s gives a new route from where you are (setting).
+- **Pins:** drag a pin by its number to another place in the list; when pins change places
+  they slide there and light up briefly.
+- **Route summary** (in the planner): the bridges passed (and how many open), the lowest
+  fixed bridge, bridges without a known clearance, the narrowest and shallowest known
+  stretch, each with **Show**.
+- **Bridges:** the network has every bridge over the water from OpenStreetMap (in
+  Noord-Holland about 4,000), with Rijkswaterstaat's FIS openings where it has them (about
+  1,250 there; the national and provincial fairways, a few in Amsterdam's canal ring).
+  A bridge can have several openings (FIS: 416 bridges in the Netherlands, e.g. the
+  Coenbrug with five); the boat gets through when one of them fits: one that opens, or a
+  fixed one that is high and wide enough.
+- **Clearances** are FIS's *clearance* (ClearanceHeightClosed): above the waterway's
+  reference level, for most canals the normal canal level (KP; Amsterdam NAP −0.40 m). Not
+  the live water level: higher water means less room. FIS's other height
+  (HeightClosed) is 0.40 m off from it either way and is only shown. Checked against the
+  Amsterdam-Rijnkanaal's 9.10 m and the Berta de Vriesbrug (FIS 1.06 m, measured 0.98 m).
+- **Tap the map** (outside the planner): a bridge within 25 m shows its name, number,
+  each opening (fixed or opens, clearance, width), the source and the reference level, and
+  whether your boat fits; you can **enter your own clearance** for its fixed passage (kept
+  on the tablet, used by the planner from then on; for all the map's points of that
+  bridge). On a bridge that only has an opening part in the data (e.g. the Venserbrug),
+  your clearance adds the fixed passage beside it. Otherwise the
+  waterway there: length, class, speed limit, width, depth, height and draft limits,
+  one-way, bridges; the map zooms to the whole waterway. **Close** returns the cards.
+- **Speed limit:** where the waterway has one (OpenStreetMap `maxspeed`), a Dutch speed sign
+  (red ring) next to the speed over ground: on the map and on the cards.
+- **Your boat's dimensions** (settings → Maps & navigation: draft, beam, air draft, and a
+  **margin under bridges**, default 10 cm, on top of the air draft): the planner checks
+  them against the bridges' openings and the depth, width and height limits the waterway
+  data has.
+  When the shortest route may not fit, the planner offers two routes: **Shortest** (with
+  the number of problems) and **Avoids the problems** (with how much longer). The one that
+  fits is chosen; tap the other to take it. The chosen route is yellow on the map, the
+  other grey. The problems of the chosen one are listed (with **Show**); **Start anyway**
+  when you take one with problems. A new route after leaving it (off route) avoids the
+  problems as well when the chosen one did. OpenStreetMap has little depth data yet (in
+  Noord-Holland on about 5 % of the waterways).
+- **Settings → Maps & navigation:** planning speed (slider, in your speed unit; default
+  7 km/h); arrival from the planning speed or dynamic (your average over the last 5
+  minutes while under way); new route when off the route; your boat and the margin under
+  bridges; map layers on/off (names, bridges, roads, buildings, land use: fewer draw faster;
+  routing always uses all networks); the maps and networks on the tablet.
+- **Several regions:** every map file on the tablet is shown (the newest per region, its
+  name up to the first `-`), and the waterway networks are joined where they meet.
+  `tools/regions.txt` lists the regions; only the Netherlands is on for now.
+- *(Before 1.3.2: one destination per route.)* Tap **Route**, then the destination on the map. The shortest way over the
   water from the boat's GPS position (without a fix: tap the start, then the
   destination), with one-way canals only in their direction (OSM `oneway`,
   `oneway:boat`, as in Amsterdam). It shows distance, time and arrival at 7 km/h and the
@@ -496,8 +554,7 @@ its cards or tap **BOAT** to go back.
   network is the file `nl-waterways-<date>.json.gz` of the release "Map" (a few MB; made
   with the map by `tools/make_map.sh` from Geofabrik's OpenStreetMap extract and
   `tools/make_waterways.py`).
-- **Not yet:** speed limits, locks and bridge clearances (Rijkswaterstaat data), tapping a
-  waterway for its details.
+- **Not yet:** locks; live water levels.
 - **How it is built:** the map is native (MapLibre Android, `MapController.kt`) and lies
   *under* the web page; the page leaves its map area transparent, and touches there go to
   the map. Position and course come straight from the GPS, not through the page.
@@ -543,7 +600,7 @@ again when it reconnects.
 | Sleep when the thrusters are off; after … | T2 | on, 1 min |
 | Sleep also while this app is connected | T2 | no |
 | Asleep: look for the shore charger every …; listening for … | T2 | 5 min, 5 s |
-| Change Bluetooth PIN: enter the new PIN twice | T2 and tablet | 654321 |
+| Change Bluetooth PIN: enter the new PIN twice (always on; the T2 link then forgets all pairings, the tablet pairs again by itself) | T2 and tablet | 654321 |
 
 **Display**
 
@@ -558,6 +615,9 @@ again when it reconnects.
     polled (100 ms to 2 s). Speed over ground (GPS) can go on any card. The battery's
     values are sent by the battery itself and cost nothing.
   - **Remove** (controllers) or Hidden (battery).
+- **More cards than fit:** **Make them fit** (default: the cards get smaller, slim cards
+  keep room for their title and bars, the small figures go first) or **Scroll** (full-size
+  cards; the list scrolls, the lines to the drawing follow).
 - **Bus load (estimate):** reads per second per controller (a Gen4 answers about
   100–200 per second; above 100 the card warns) and the share of the thruster bus. Values
   that arrive in PDOs aren't polled, so the real load can be lower.
@@ -610,6 +670,18 @@ controller's fault list.
   loading.
 - **Next to the dot:** what the link is doing, e.g. "T2 link asleep (thrusters' CAN bus
   quiet)".
+- **Screen sleep** (Basic tab, default 3 min): without a touch for that long, while the boat
+  is idle (thrusters off, not charging, no route), the screen goes black at the lowest
+  brightness and the app lets go of the T2 link, so that the T2 can sleep too. Every 90 s
+  it looks whether the T2 is up with something going on; then, or at a touch, it wakes.
+- **Efficiency card** (Display → + Add an efficiency card): energy per distance (Wh/km or
+  Wh/NM; smoothed over about a minute; at standstill the average of earlier runs, kept on
+  the tablet), range, time until empty, power used, energy left. Power comes from the
+  Batrium's shunt when there is one (else the thrusters), speed from the GPS, energy left
+  from the Batrium's remaining Ah × voltage.
+- **12 V charger** (Victron Blue Smart): on the charger card (state, V, A) and in the battery
+  details. Its Instant Readout key goes under Advanced (one field, saved as four T2
+  settings and confirmed).
 - **Advanced motor parameters** (Basic tab, default off): the thruster details show 10
   everyday values; on, all 24 (cutbacks, modulation, voltages, status words, estimates).
   Off also means they aren't polled.
@@ -649,8 +721,10 @@ table, OTA data and app are written separately, so without erasing, the stored s
   - `Updater`: GitHub releases, downloads, app install;
   - `Kiosk` + `AdminReceiver`: kiosk mode.
 - **GPS:** `Gps` (the GPS receiver only, 1 Hz; no network location).
-- **The screens are a web page** (`Gen4_Android_App/web`): `app.js`, `ble.js`,
-  `app.css`, `boats/`. `tools/build_web.py` adds the protocol client, the fault texts and
+- **The screens are a web page** (`Gen4_Android_App/web`): `app/*.js` (one file per
+  area: base, values, home, details, settings, system, map, route, mapinfo, link, main;
+  `tools/build_web.py` joins them into one `app.js`, one scope), `router.js` (routing),
+  `ble.js`, `fwimage.js`, `app.css`, `boats/`. `tools/build_web.py` adds the protocol client, the fault texts and
   the default drawing, for the app (Gradle runs it) and for the website.
   - **Demo:** `index.html#demo` shows made-up values in any browser, for working on the
     screens without a T2.

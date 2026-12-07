@@ -11,7 +11,7 @@
  *   alive 1500           node offline after this many ms without a frame
  *   sleep 1 60           deep sleep on/off, after this many s of a silent bus
  *   bootdelay 10         s after start-up / wake-up before anything is sent
- *   blepin off           BLE passkey (6 digits) or off
+ *   blepin 654321        BLE passkey (6 digits; always on)
  *   bms 500 0            second CAN bus (BMS): bit rate kbit/s, Batrium base address (0 = detect)
  *   pdo 1                read the TPDO set-ups, take values from PDOs that arrive (0 = off)
  *   quiet 1              send nothing on the thruster bus while no client (BLE app, USB console) listens
@@ -19,6 +19,7 @@
  *                        check: wake every ... min to listen for the charger (0 = never)
  *   chglisten 5          charger check: listen this many s
  *   sleepconn 0          1 = deep sleep also while an app is connected
+ *   victron <32 hex>     12 V charger's Instant Readout key (VictronConnect); absent = off
  *   probe 2000           ms between probes of an absent configured node, 0 = never
  *   ident 6              identification attempts of a node that doesn't answer
  *   fails 3              failures in a row before a signal is suspended
@@ -73,6 +74,7 @@ typedef struct {
     uint32_t        chg_check_min;   /* charger check: timer wake-up every ... min; 0 = never */
     uint32_t        chg_listen_s;    /* charger check: listen this long */
     bool            sleep_conn;      /* sleep also while an app is connected */
+    uint8_t         vic_key[16];     /* Victron Instant Readout key (12 V charger); all zero = off */
     uint32_t        probe_ms;
     uint32_t        ident_tries;
     uint32_t        max_fails;

@@ -1,6 +1,8 @@
 /*
  * bms.c -- the battery bus (CAN A): Batrium WatchMon and TC charger. See bms.h.
  */
+#include "ble_link.h"
+#include <math.h>
 #include "bms.h"
 
 #include <inttypes.h>
@@ -46,6 +48,54 @@ bool bms_charger(tc_charger_t *out)
 
 bool bms_bus_active(uint32_t max_age_ms) { return s_frames && now_ms() - s_t_any < max_age_ms; }
 uint32_t bms_bus_frames(void) { return s_frames; }
+
+/* ---------------------------------------------------------- 12 V charger (Victron) */
+
+#define VIC_STALE_MS 10000
+static uint8_t       s_vic_key[16];
+static victron_ac_t  s_vic;
+static uint32_t      s_vic_t, s_vic_n;
+static portMUX_TYPE  s_vic_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static bool vic_key_set(void)
+{
+    for (int i = 0; i < 16; i++) if (s_vic_key[i]) return true;
+    return false;
+}
+
+void bms_victron_key(const uint8_t key[16]) { memcpy(s_vic_key, key, 16); }
+
+static void on_mfg(const uint8_t *d, size_t n)            /* NimBLE host task */
+{
+    if (n < 3 || d[0] != (VICTRON_COMPANY_ID & 0xFF) || d[1] != (VICTRON_COMPANY_ID >> 8)) return;
+    victron_ac_t a;
+    if (!victron_parse_ac(d + 2, n - 2, s_vic_key, &a)) return;
+    portENTER_CRITICAL(&s_vic_mux);
+    s_vic = a;
+    s_vic_t = now_ms();
+    s_vic_n++;
+    portEXIT_CRITICAL(&s_vic_mux);
+}
+
+void bms_victron_tick(bool ble_up)
+{
+    static bool scanning;
+    tc_charger_t c;
+    bool want = ble_up && vic_key_set() && bms_charger(&c);
+    if (want == scanning) return;
+    scanning = want;
+    ble_link_scan(want, on_mfg);
+}
+
+bool bms_victron(victron_ac_t *out, uint32_t *age_ms)
+{
+    portENTER_CRITICAL(&s_vic_mux);
+    *out = s_vic;
+    uint32_t n = s_vic_n, t = s_vic_t;
+    portEXIT_CRITICAL(&s_vic_mux);
+    *age_ms = n ? now_ms() - t : 0xFFFFFFFFu;
+    return n && *age_ms < VIC_STALE_MS;
+}
 
 void bms_fill_msg(gp_msg_t *m)
 {
@@ -100,6 +150,16 @@ void bms_fill_msg(gp_msg_t *m)
     m->u.bms.chg_max_v = c.max_v;
     m->u.bms.chg_max_a = c.max_a;
     m->u.bms.chg_control = c.control;
+    victron_ac_t v;
+    uint32_t vage;
+    bool vic = bms_victron(&v, &vage);
+    m->u.bms.vic_flags = vic ? 1 : 0;
+    m->u.bms.vic_age_ms = vage;
+    m->u.bms.vic_state = v.state;
+    m->u.bms.vic_error = v.error;
+    m->u.bms.vic_v = v.v[0];
+    m->u.bms.vic_a = v.a[0];
+    m->u.bms.vic_temp = isnan(v.temp_c) ? 127 : (int8_t)v.temp_c;
 }
 
 static void bms_task(void *arg)

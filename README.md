@@ -79,9 +79,10 @@ different speeds: [FUNCTION_GUIDE.md](FUNCTION_GUIDE.md).
 
 > **Bluetooth PIN: `654321`**
 >
-> The T2 link only talks to devices that are paired with this PIN. The app enters it by
-> itself. A laptop or phone with the website version asks for it once. Change it in the
-> app: Settings → Basic → *Change Bluetooth PIN*.
+> The T2 link only talks to devices that are paired with this PIN (it can't be switched
+> off). The app enters it by itself. A laptop or phone with the website version asks for it
+> once. Change it in the app: Settings → Basic → *Change Bluetooth PIN*; the T2 link then
+> forgets every device paired before, so each has to pair again with the new PIN.
 
 ## Step 4: set it up for your boat
 

@@ -110,7 +110,11 @@ enum {
     GP_SET_PDO,            /* PDOs: 0 not used, 1 listen first, 2 read the set-ups when a node comes online */
     GP_SET_CHG_LISTEN_S,   /* charger check: listen this many s */
     GP_SET_SLEEP_CONN,     /* 0 / 1: deep sleep also while an app is connected */
-    GP_SET_BLE_PIN,        /* BLE passkey 0..999999, 1000000 = off (no pairing); restarts the device */
+    GP_SET_BLE_PIN,        /* BLE passkey 0..999999 (always required); restarts the device, forgets the pairings */
+    GP_SET_VIC_KEY0,       /* Victron Instant Readout key (12 V charger), 4 x 32 bits, bytes 0-3 big-endian */
+    GP_SET_VIC_KEY1,
+    GP_SET_VIC_KEY2,
+    GP_SET_VIC_KEY3,
     GP_SET_COUNT_          /* last + 1 */
 };
 
@@ -186,9 +190,16 @@ typedef struct {                                   /* GP_BMS */
     uint8_t  chg_status;                           /* GP_CHG_S_* */
     float    chg_max_v, chg_max_a;                 /* what the BMS allows */
     uint8_t  chg_control;                          /* BMS command: 0 charge, 1 stop */
+    /* block 3 (since 1.3.2): the 12 V charger (Victron Blue Smart, Instant Readout over BLE) */
+    uint8_t  vic_flags;                            /* 1: heard */
+    uint32_t vic_age_ms;                           /* since its last advertisement */
+    uint8_t  vic_state, vic_error;                 /* Victron charge state / error code */
+    float    vic_v, vic_a;                         /* output 1; NAN n/a */
+    int8_t   vic_temp;                             /* degC; 127 n/a */
 } gp_bms_t;
 #define GP_BMS_V14_BLOCK 17   /* bytes of the appended blocks */
 #define GP_BMS_CHG_BLOCK 23
+#define GP_BMS_VIC_BLOCK 16
 
 typedef struct {
     uint8_t type;

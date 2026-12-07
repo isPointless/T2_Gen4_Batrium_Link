@@ -14,7 +14,10 @@ ${CC:-cc} $flags -I"$root/components/gen4core/include" -I"$root/components/batri
     "$root/tests/host/batrium_test.c" "$root"/components/batrium/*.c -o "$tmp/gen4_batrium_test"
 ${CC:-cc} $flags -I"$root/components/gen4core/include" \
     "$root/tests/host/busload_test.c" "$root/components/gen4core/busload.c" -o "$tmp/gen4_busload_test"
+${CC:-cc} $flags -I"$root/components/victron/include" \
+    "$root/tests/host/victron_test.c" "$root/components/victron/victron.c" -o "$tmp/gen4_victron_test"
 "$tmp/gen4_sim_test" | tail -1
 "$tmp/gen4_busload_test" | tail -1
 "$tmp/gen4_batrium_test" | tail -1
+"$tmp/gen4_victron_test" | tail -1
 cd "$root" && "$tmp/gen4_proto_test" "$@"

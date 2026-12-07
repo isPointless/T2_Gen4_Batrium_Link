@@ -67,8 +67,16 @@ size_t gen4_cfg_to_text(const gen4_cfg_t *c, char *buf, size_t cap)
     PUT("bmswake %lu %lu\n", (unsigned long)c->bms_wake_s, (unsigned long)c->chg_check_min);
     PUT("chglisten %lu\n", (unsigned long)c->chg_listen_s);
     PUT("sleepconn %d\n", c->sleep_conn ? 1 : 0);
-    if (c->ble_passkey >= 0) PUT("blepin %06ld\n", (long)c->ble_passkey);
-    else PUT("blepin off\n");
+    {
+        bool any = false;
+        for (int i = 0; i < 16; i++) any |= c->vic_key[i] != 0;
+        if (any) {
+            char hx[33];
+            for (int i = 0; i < 16; i++) snprintf(hx + 2 * i, 3, "%02x", c->vic_key[i]);
+            PUT("victron %s\n", hx);
+        }
+    }
+    PUT("blepin %06ld\n", (long)c->ble_passkey);
     PUT("probe %lu\n", (unsigned long)c->probe_ms);
     PUT("ident %lu\n", (unsigned long)c->ident_tries);
     PUT("fails %lu\n", (unsigned long)c->max_fails);
@@ -126,12 +134,23 @@ static bool parse_line(gen4_cfg_t *c, char *line)
         c->chg_listen_s = a; return true;
     }
     if (strcmp(tok[0], "sleepconn") == 0 && nt == 2 && parse_u(tok[1], &a)) { c->sleep_conn = a != 0; return true; }
+    if (strcmp(tok[0], "victron") == 0 && nt == 2 && strlen(tok[1]) == 32) {
+        uint8_t k[16];
+        for (int i = 0; i < 16; i++) {
+            char h[3] = { tok[1][2 * i], tok[1][2 * i + 1], 0 }, *end;
+            unsigned long v = strtoul(h, &end, 16);
+            if (*end) return false;
+            k[i] = (uint8_t)v;
+        }
+        memcpy(c->vic_key, k, 16);
+        return true;
+    }
     if (strcmp(tok[0], "bmswake") == 0 && nt == 3 && parse_u(tok[1], &a) && parse_u(tok[2], &b) &&
         a <= 3600 && b <= 1440) {
         c->bms_wake_s = a; c->chg_check_min = b; return true;
     }
     if (strcmp(tok[0], "blepin") == 0 && nt == 2) {
-        if (strcmp(tok[1], "off") == 0) { c->ble_passkey = -1; return true; }
+        /* "off" (older versions) is skipped: the default PIN applies */
         /* decimal, leading zeros allowed (not octal) */
         char *end;
         unsigned long v = strtoul(tok[1], &end, 10);

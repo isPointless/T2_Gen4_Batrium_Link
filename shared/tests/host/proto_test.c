@@ -210,6 +210,22 @@ static void test_info_ids(void)
     CHECK(gp_decode(b, n - 10, &d) && !d.u.info.has_ids, "cut short: ids ignored");
 }
 
+/* BMS with the 12 V charger block (since 1.3.2); without it still decodes */
+static void test_bms_victron(void)
+{
+    printf("BMS with the 12 V charger block\n");
+    gp_msg_t m, d;
+    uint8_t b[GP_MAX_MSG];
+    memset(&m, 0, sizeof(m));
+    m.type = GP_BMS;
+    m.u.bms.vic_flags = 1; m.u.bms.vic_age_ms = 1234; m.u.bms.vic_state = 5; m.u.bms.vic_error = 0;
+    m.u.bms.vic_v = 13.49f; m.u.bms.vic_a = 7.5f; m.u.bms.vic_temp = -3;
+    size_t n = gp_encode(&m, b, sizeof(b));
+    CHECK(n && gp_decode(b, n, &d) && d.u.bms.vic_flags == 1 && d.u.bms.vic_age_ms == 1234 && d.u.bms.vic_state == 5 &&
+          d.u.bms.vic_v == 13.49f && d.u.bms.vic_a == 7.5f && d.u.bms.vic_temp == -3, "round trip");
+    CHECK(gp_decode(b, n - GP_BMS_VIC_BLOCK, &d) && d.u.bms.vic_flags == 0, "older message: no block");
+}
+
 static void test_malformed(void)
 {
     printf("malformed input\n");
@@ -222,7 +238,7 @@ static void test_malformed(void)
         size_t n = gp_encode(&V[i].m, b, sizeof(b));
         bool all = true;
         /* SELECTION's last byte (flags) was appended later: without it, it's an older device's message */
-        size_t last = V[i].m.type == GP_SELECTION ? n - 1 : V[i].m.type == GP_BMS ? n - GP_BMS_V14_BLOCK - GP_BMS_CHG_BLOCK : n;   /* appended blocks */
+        size_t last = V[i].m.type == GP_SELECTION ? n - 1 : V[i].m.type == GP_BMS ? n - GP_BMS_V14_BLOCK - GP_BMS_CHG_BLOCK - GP_BMS_VIC_BLOCK : n;   /* appended blocks */
         for (size_t k = 1; k < last; k++) if (gp_decode(b, k, &m)) all = false;
         CHECK(all, "%s: a truncated message decoded", V[i].name);
         b[n] = 0xEE;                                        /* trailing bytes: newer version */
@@ -236,12 +252,13 @@ static void test_malformed(void)
     size_t n = gp_encode(&V[3].m, b, sizeof(b));            /* selection without the flags byte */
     CHECK(gp_decode(b, n - 1, &m) && m.u.selection.flags == 0 && m.u.selection.n == 3, "older SELECTION accepted");
     n = gp_encode(&V[24].m, b, sizeof(b));                  /* BMS without the appended blocks */
-    size_t blocks = GP_BMS_V14_BLOCK + GP_BMS_CHG_BLOCK;
+    size_t blocks = GP_BMS_V14_BLOCK + GP_BMS_CHG_BLOCK + GP_BMS_VIC_BLOCK;
     CHECK(V[24].m.type == GP_BMS && gp_decode(b, n - blocks, &m) && m.u.bms.proto == 0 && m.u.bms.serial == 0x12345678,
           "older BMS accepted");
     CHECK(gp_decode(b, n - blocks + 10, &m) && m.u.bms.proto == 0 && m.u.bms.min_to_full == 0, "partial v1.4 block ignored");
-    CHECK(gp_decode(b, n - GP_BMS_CHG_BLOCK, &m) && m.u.bms.proto == 1 && m.u.bms.chg_flags == 0, "BMS without the charger block");
-    CHECK(gp_decode(b, n - 5, &m) && m.u.bms.proto == 1 && m.u.bms.chg_v == 0, "partial charger block ignored");
+    CHECK(gp_decode(b, n - GP_BMS_VIC_BLOCK - GP_BMS_CHG_BLOCK, &m) && m.u.bms.proto == 1 && m.u.bms.chg_flags == 0, "BMS without the charger block");
+    CHECK(gp_decode(b, n - GP_BMS_VIC_BLOCK - 5, &m) && m.u.bms.proto == 1 && m.u.bms.chg_v == 0, "partial charger block ignored");
+    CHECK(gp_decode(b, n - 5, &m) && m.u.bms.chg_status == GP_CHG_S_OVERTEMP && m.u.bms.vic_flags == 0, "partial 12 V charger block ignored");
     CHECK(gp_decode(b, n, &m) && m.u.bms.chg_status == GP_CHG_S_OVERTEMP && m.u.bms.chg_max_a == 40.0f, "charger block");
     uint8_t big[] = { GP_REQ_OTA_DATA, 1, 0, 0, 0, 0, 0xFF, 0x0F };   /* n = 4095 > GP_OTA_CHUNK_MAX */
     CHECK(!gp_decode(big, sizeof(big), &m), "OTA chunk too large");
@@ -297,6 +314,7 @@ int main(int argc, char **argv)
 
     test_fragments();
     test_info_ids();
+    test_bms_victron();
     test_malformed();
     printf("\n%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

@@ -1,0 +1,10 @@
+# Regions for the offline maps and waterway networks (tools/make_map.sh, .github/workflows/map.yml).
+# One line per region: name  bbox (min lon,min lat,max lon,max lat)  Geofabrik extract path
+# The name is the files' prefix: <name>-<date>.pmtiles, <name>-waterways-<date>.json.gz.
+# The app shows every map on the tablet and joins the networks where they meet.
+# Lines starting with # are off. Turn a region on when its maps are wanted.
+nl      3.2,50.7,7.3,53.6       europe/netherlands
+# be    2.5,49.5,6.4,51.5       europe/belgium
+# de-nw 5.8,50.3,9.5,52.6       europe/germany/nordrhein-westfalen
+# de-ni 6.6,51.3,11.6,53.9      europe/germany/niedersachsen
+# fr-n  1.5,49.9,4.3,51.1       europe/france/nord-pas-de-calais

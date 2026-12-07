@@ -1,4 +1,4 @@
-# Offline map for the app: the Netherlands cut out of Protomaps' daily OpenStreetMap build
+# Offline maps for the app, per region on in tools/regions.txt (now the Netherlands), cut out of Protomaps' daily OpenStreetMap build
 # (tools/make_map.sh), published as the assets nl-<date>.pmtiles and the routing network
 # nl-waterways-<date>.json.gz of the release "map"
 # (a pre-release, so that "latest release" stays the app and firmware). The app lists it
@@ -38,7 +38,7 @@ jobs:
         run: |
           files=$(cat release/map/latest.txt)
           if ! gh release view map >/dev/null 2>&1; then
-            gh release create map --prerelease --latest=false --title "Map: the Netherlands (offline)" \
+            gh release create map --prerelease --latest=false --title "Map (offline)" \
               --notes "Offline map for the Gen4 Boat app (Settings > Updates; download over Wi-Fi). Map data © OpenStreetMap contributors (ODbL), tiles by Protomaps. Updated monthly."
           fi
           gh release upload map $files --clobber

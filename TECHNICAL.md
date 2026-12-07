@@ -22,7 +22,8 @@ Gen4_Batrium_T2LINK/          firmware of the T2 link
 Gen4_Android_App/             the Android app
   app/                        Kotlin: activity, Bluetooth LE bridge, updater, kiosk, GPS, map (MapLibre)
   app/src/main/assets/map     map style and label fonts (Noto Sans, OFL)
-  web/                        the screens (index.html#demo: made-up values in any browser); boats/: the default drawing
+  web/                        the screens (index.html#demo: made-up values in any browser); app/: the code, one
+                              file per area (build_web.py joins them into app.js); boats/: the default drawing
 Gen4_T2LINK_DevKit/           simulators (Gen4 with PDOs, Batrium + charger), host build of the core, bench tools
 shared/
   components/gen4core         Gen4 over CANopen: SDO, discovery, polling, PDOs, views, faults, configuration
@@ -36,7 +37,10 @@ shared/
 tools/release.sh              build the release files (firmware .bin, app .apk), optionally publish
 tools/build_web.py            the display's web files, for the app (Gradle runs it) or the website
 tools/web_flasher.py          firmware parts + manifest for the browser flasher, and the website version
-tools/make_map.sh             the offline map (a region of Protomaps' daily OpenStreetMap build); .github/workflows/map.yml runs it monthly
+tools/make_map.sh             the offline maps and waterway networks per region (tools/regions.txt); .github/workflows/map.yml runs it monthly
+tools/make_waterways.py       the routing network from OSM waterways and bridges (Geofabrik extract + osmium)
+tools/fis_openings.py         bridge clearances and widths from Rijkswaterstaat FIS (open data)
+shared/components/victron     Victron Instant Readout decoder (12 V charger), with AES-128
 web-flasher/index.html        the flasher page (ESP Web Tools); .github/workflows/pages.yml publishes it
 docs/SOURCES.md               the documents the code is based on (the documents themselves are not in git)
 private/                      not in git (see below)

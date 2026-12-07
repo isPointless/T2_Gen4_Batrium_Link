@@ -33,10 +33,12 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.platformio
-          key: pio-${{ runner.os }}-${{ hashFiles('Gen4_Batrium_T2LINK/platformio.ini') }}
+          key: pio-6.1.19-${{ runner.os }}-${{ hashFiles('Gen4_Batrium_T2LINK/platformio.ini') }}
 
+      # pinned: newer PlatformIO brings an SCons without SCons.Tool.FortranCommon, which the
+      # pinned ESP32 platform (platformio.ini) still uses
       - name: Install PlatformIO
-        run: pip install platformio
+        run: pip install platformio==6.1.19
 
       - name: Host tests
         run: shared/tests/host/run.sh

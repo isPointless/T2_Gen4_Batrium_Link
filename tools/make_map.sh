@@ -52,7 +52,11 @@ echo "$out" > "$root/release/map/latest.txt"
 if [ "$WATERWAYS" = 1 ]; then
     tmp=$(mktemp -d)
     echo "== waterways: Geofabrik $GEOFABRIK"
-    curl -sfL "https://download.geofabrik.de/$GEOFABRIK-latest.osm.pbf" -o "$tmp/region.osm.pbf"
+    get="curl -sfL --retry 5 --retry-all-errors --retry-delay 20 --connect-timeout 30"
+    $get "https://download.geofabrik.de/$GEOFABRIK-latest.osm.pbf" -o "$tmp/region.osm.pbf" || {
+        echo "Geofabrik not reachable: the same extract from the openstreetmap.fr mirror"
+        $get "https://download.openstreetmap.fr/extracts/$GEOFABRIK-latest.osm.pbf" -o "$tmp/region.osm.pbf"
+    }
     osmium tags-filter "$tmp/region.osm.pbf" w/waterway=canal,river,fairway,tidal_channel -o "$tmp/ww.osm.pbf"
     osmium export "$tmp/ww.osm.pbf" -f geojsonseq --geometry-types=linestring -o "$tmp/ww.geojsonseq"
     osmium tags-filter "$tmp/region.osm.pbf" w/bridge w/man_made=bridge -o "$tmp/br.osm.pbf"

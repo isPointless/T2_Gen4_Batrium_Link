@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #include "gen4_proto.h"
 
 static const char *TAG = "ota";
@@ -33,6 +34,60 @@ void ota_abort(void)
     esp_ota_abort(s_h);
     s_active = false;
     ESP_LOGW(TAG, "update aborted at %lu of %lu bytes", (unsigned long)s_next, (unsigned long)s_size);
+}
+
+/* Rollback limit. NVS "ota": "high" = the highest version confirmed on this device,
+ * "floor" = the version it ran before that one. An update older than the floor is refused:
+ * one step back (to the version before the newest) stays possible, further back not, so
+ * a paired client can't bring back an old release with a fixed bug. Versions packed as
+ * major << 20 | minor << 10 | patch; 0 = unknown. A USB flash is not limited. */
+static uint32_t ver_pack(const char *s)
+{
+    unsigned a, b, c;
+    if (!s || sscanf(s, "%u.%u.%u", &a, &b, &c) != 3 || a > 1023 || b > 1023 || c > 1023) return 0;
+    return (uint32_t)a << 20 | (uint32_t)b << 10 | (uint32_t)c;
+}
+
+static void ver_text(uint32_t v, char *buf, size_t n)
+{
+    snprintf(buf, n, "%u.%u.%u", (unsigned)(v >> 20), (unsigned)(v >> 10 & 1023u), (unsigned)(v & 1023u));
+}
+
+static void floor_get(uint32_t *high, uint32_t *floor)
+{
+    *high = *floor = 0;
+    nvs_handle_t h;
+    if (nvs_open("ota", NVS_READONLY, &h) != ESP_OK) return;
+    nvs_get_u32(h, "high", high);
+    nvs_get_u32(h, "floor", floor);
+    nvs_close(h);
+}
+
+/* the running version is confirmed: a new highest one makes the one before it the floor */
+static void floor_update(void)
+{
+    uint32_t me = ver_pack(esp_app_get_description()->version), high, floor;
+    if (!me) return;
+    floor_get(&high, &floor);
+    if (me <= high) return;
+    if (!high) {
+        /* no history yet (first start with this check): the firmware in the other slot is
+         * normally the one that ran before */
+        esp_app_desc_t d;
+        const esp_partition_t *other = esp_ota_get_next_update_partition(NULL);
+        uint32_t ov = other && esp_ota_get_partition_description(other, &d) == ESP_OK ? ver_pack(d.version) : 0;
+        if (ov < me) high = ov;
+    }
+    if (high > floor) floor = high;
+    nvs_handle_t h;
+    if (nvs_open("ota", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u32(h, "high", me);
+    nvs_set_u32(h, "floor", floor);
+    nvs_commit(h);
+    nvs_close(h);
+    char t[16];
+    ver_text(floor, t, sizeof(t));
+    if (floor) ESP_LOGI(TAG, "rollback limit: updates older than %s are refused", t);
 }
 
 bool ota_active(void) { return s_active; }
@@ -88,6 +143,14 @@ uint8_t ota_end(uint16_t conn, char *why, size_t n)
     const esp_app_desc_t *me = esp_app_get_description();
     if (strncmp(d.project_name, me->project_name, sizeof(d.project_name)) != 0)
         return fail(why, n, "not T2 link firmware");
+    uint32_t high, floor, nv = ver_pack(d.version);
+    floor_get(&high, &floor);
+    if (floor && nv < floor) {
+        char t[16], m[64];
+        ver_text(floor, t, sizeof(t));
+        snprintf(m, sizeof(m), "refused: older than %s (rollback limit)", t);   /* fits GP_STR_MAX */
+        return fail(why, n, m);
+    }
     e = esp_ota_set_boot_partition(s_part);
     if (e != ESP_OK) return fail(why, n, esp_err_to_name(e));
     ESP_LOGI(TAG, "update to %s done in %lld s; restarting", d.version, (esp_timer_get_time() - s_t0) / 1000000);
@@ -103,6 +166,7 @@ void ota_confirm(void)
         esp_ota_mark_app_valid_cancel_rollback();
         ESP_LOGI(TAG, "new firmware confirmed");
     }
+    floor_update();
 }
 
 void ota_describe(char *buf, size_t len)
@@ -111,7 +175,11 @@ void ota_describe(char *buf, size_t len)
     const esp_app_desc_t *me = esp_app_get_description();
     esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
     (void)esp_ota_get_state_partition(run, &st);
-    snprintf(buf, len, "firmware %s (%s %s), partition %s%s%s", me->version, me->date, me->time,
+    uint32_t high, floor;
+    floor_get(&high, &floor);
+    char lim[40] = "";
+    if (floor) { char t[16]; ver_text(floor, t, sizeof(t)); snprintf(lim, sizeof(lim), ", no updates older than %s", t); }
+    snprintf(buf, len, "firmware %s (%s %s), partition %s%s%s%s", me->version, me->date, me->time,
              run ? run->label : "?", st == ESP_OTA_IMG_PENDING_VERIFY ? ", not confirmed yet" : "",
-             s_active ? ", update running" : "");
+             s_active ? ", update running" : "", lim);
 }

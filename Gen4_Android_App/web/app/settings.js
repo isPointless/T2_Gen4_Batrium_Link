@@ -404,7 +404,21 @@ async function syncNodes(before) {
 
 /* ---------------------------------------------------------------- Bluetooth PIN
  * The T2 link pairs only with the PIN (default 654321, README.md). The app answers
- * pairing requests with the PIN it stores (Native.pin()); changing it here changes both. */
+ * pairing requests with the PIN it stores (Native.pin()); changing it here changes both.
+ * The website can change it too (same request); the browser's computer then pairs again. */
+
+const DEFAULT_PIN = 654321;
+/* on connecting: the T2 link still has the default PIN, which anyone can look up. Asked
+ * once per start of the app (or visit of the website); OK opens the change dialog. */
+let pinNagged = false;
+async function checkDefaultPin() {
+    if (pinNagged || !link || !link.settings || link.settings.blepin !== DEFAULT_PIN) return;
+    pinNagged = true;
+    const ok = await ask('Change the Bluetooth PIN', `${cfg.t2name || 'The T2 link'} still has the default Bluetooth PIN ` +
+        `(${DEFAULT_PIN}). It is published, so anyone within Bluetooth range could pair with it, read the boat\u2019s data ` +
+        'and change its settings. Choose your own PIN now.', { yes: 'OK', no: 'Later' });
+    if (ok) changePin();
+}
 
 async function changePin() {
     if (linkState !== 'up') return ask('Not connected', 'Connect to the T2 link first.', { no: false });
@@ -423,8 +437,11 @@ async function changePin() {
         $('#pin-msg').textContent = r.status === STATUS.OK_RESTARTING ? 'Received; the T2 link restarts, checking when it is back…'
             : link.settings.blepin === v ? '\u2713 received by the T2 link' : '\u2717 not confirmed';
         ask('Bluetooth PIN changed', 'The T2 link restarts with the new PIN and forgets every device paired before. ' +
-            'This tablet pairs again by itself; other phones and computers: remove the T2 link from their Bluetooth ' +
-            'devices, then connect with the new PIN.', { no: false });
+            (IN_APP ? 'This tablet pairs again by itself; other phones and computers: remove the T2 link from their Bluetooth ' +
+                'devices, then connect with the new PIN.'
+                : 'On this computer (and other phones and computers): remove \u201C' + (cfg.t2name || 'Gen4Link-\u2026') +
+                '\u201D from the Bluetooth devices, then connect again with the new PIN. The tablet app pairs again by itself ' +
+                'once its PIN is changed too: it asks for it.'), { no: false });
     } catch (e) { $('#pin-msg').textContent = '\u2717 ' + e.message; }
 }
 let pinCheck = null;

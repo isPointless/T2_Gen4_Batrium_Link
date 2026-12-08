@@ -31,9 +31,11 @@ Both codecs are tested against the same golden vectors ([`clients/js/test/vector
 - **Clients:** up to 3 at once, e.g. a display and a phone.
 - **Subscribing:** enable notifications on *Event* to receive anything, including the
   answers to requests.
-- **Passkey:** if the device has one (console `ble pin`), writing requests needs pairing:
-  LE Secure Connections, MITM, bonded. The client enters the 6-digit passkey. Events are
-  only sent to paired connections. Without a passkey the device is open.
+- **Passkey:** writing requests always needs pairing: LE Secure Connections, MITM,
+  bonded. The client enters the 6-digit passkey (setting `blepin`, default 654321; it
+  can't be switched off: 0 means passkey 000000). Events are only sent to paired
+  connections. A connection that isn't paired within 60 s is closed, and when all 3
+  connections are taken, the oldest unpaired one is closed to make room.
 - **MTU:** the device prefers 247. Fragments make any MTU work, including the default 23.
 
 ## Fragments
@@ -230,8 +232,8 @@ The same settings as the console, with the same ranges. Each is saved at once.
 | 33 | chgon | 5 | 1–255 | the Batrium charge flag values meaning "charging on", bit n = value n (5: values 0 and 2) |
 | 20 | blepin | 654321 | 0–999999 | BLE pairing passkey (6 digits; always required); the device restarts (status 9) and forgets all pairings |
 
-A client can only read and change the passkey once it is connected, i.e. paired when a
-passkey is set. Setting 16 was `bmsperiod` (wake-up only while the battery bus was busy)
+A client can only read and change the passkey once it is connected and paired. The clients
+ask for a new passkey when they find the default one. Setting 16 was `bmsperiod` (wake-up only while the battery bus was busy)
 before 1.3.0.
 
 **Saving:** a client should send a changed setting only when the user saves it, and confirm
@@ -273,6 +275,9 @@ A client sends a new firmware image (the `firmware.bin` of a build) in order:
    restarts.
    - A refused image gets status 10, with the reason as text.
    - The device keeps its current firmware.
+   - **Rollback limit (since 1.3.6):** an image older than the version the device ran
+     before its newest one is refused ("older than x.y.z (rollback limit)"). One step back
+     works, further back not. A USB flash is not limited.
 
 `OTA_ABORT`, or the client disconnecting, ends an update. Only one client at a time can
 update.

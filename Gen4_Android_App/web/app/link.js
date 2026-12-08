@@ -69,6 +69,7 @@ async function onSynced(l) {
     formAdv.verify();
     formChg.verify();
     verifyPin();
+    checkDefaultPin();
     checkFirmware().catch((e) => console.log('firmware check: ' + e.message));
     await applyViews();
     render();
@@ -118,7 +119,7 @@ function webPairingHelp(e) {
     webPairingHelp.shown = true;
     console.log('connect: ' + (e && (e.name + ' ' + e.message)));
     ask('Not connected', 'The T2 link only talks to a paired device. When your computer asks for a code "shown on the device" ' +
-        '(the T2 link has no display), enter its Bluetooth PIN: 654321 unless it was changed in the app.\n\n' +
+        '(the T2 link has no display), enter its Bluetooth PIN: 654321 unless it was changed.\n\n' +
         'Still failing?\n' +
         '\u2022 A wrong PIN is not reported as such: the browser just loses the connection.\n' +
         '\u2022 After 3 wrong PINs the T2 link refuses new pairings for 10 minutes (or until it restarts).\n' +

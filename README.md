@@ -20,8 +20,9 @@ Two parts work together:
 but they don't show it. This puts it in front of you, without changing anything on the
 controllers. The T2 link only reads; it never drives the thrusters.
 
-It sleeps when the boat is off, so it doesn't drain the battery, and wakes up by itself
-when you switch the thrusters on.
+It sleeps when the boat is off and wakes up by itself when you switch the thrusters on.
+Asleep it still draws about 12 mA, which adds up over a long lay-up: see
+[Power use](#power-use).
 
 A second screen shows an **offline map** of the water with your boat on it, its course and
 speed, next to the most important figures (swipe left or right on the boat screen).
@@ -108,6 +109,47 @@ Open https://ispointless.github.io/T2_Gen4_Batrium_Link/app/ in Chrome or Edge (
 computer or Android), or in the **Bluefy** browser on an iPhone or iPad. Tap *Connect*
 and choose the T2 link; the first time, the browser asks for the PIN (654321 unless you
 changed it). To try it without a boat, open `app/#demo`.
+
+## Power use
+
+Measured on the board's supply at 13 V (a 12 V LiFePO4 battery, 4S):
+
+| State | Current |
+|---|---|
+| awake, no CAN traffic | about 52 mA |
+| asleep | about 11.7 mA |
+
+**Why the sleep current is this high:** the board itself mostly sleeps. The ESP32 draws
+about 10 µA in deep sleep, and the CAN A controller is put to sleep too. The rest goes
+to the T-2Can FD's two isolated CAN transceiver modules (Mornsun TD501MCAN, each with a
+built-in isolated DC-DC converter) and to the board's 5 V regulator. The transceivers are
+wired straight to the 5 V supply, with no pin to switch them off, so the firmware can't
+lower this. The CAN B transceiver must stay powered anyway: thruster traffic on it is
+what wakes the T2 link.
+
+**Charger check:** by default (`chgcheck` 5 min, `chglisten` 5 s) the T2 link wakes every
+5 minutes for about 6 s to listen for the shore charger. That adds about 0.8 mA on
+average, so about 12.5 mA in all. With `chgcheck` 0 (never) it stays at 11.7 mA.
+
+**Over time** (charge taken from whatever feeds the board):
+
+| Asleep for | Charger check off (11.7 mA) | Charger check every 5 min (12.5 mA) |
+|---|---|---|
+| 1 day | 0.3 Ah | 0.3 Ah |
+| 1 week | 2.0 Ah | 2.1 Ah |
+| 1 month | 8.4 Ah | 9.0 Ah |
+| 3 months | 25.6 Ah | 27.3 Ah |
+| 6 months | 51 Ah | 55 Ah |
+
+At 13 V, one month is about 110–120 Wh: about 8–9 % of a 100 Ah 4S LiFePO4 battery, and
+about half of it over six months. Time awake (thrusters on, charging, an app connected) comes on
+top, at about 52 mA.
+
+**For a long lay-up:** switch the T2 link's power off (the boat's main switch, or a
+switch or fuse in its supply). It needs nothing when it starts again. To get the sleep
+current down without a switch, the board's power would need changing: for example, power
+the T2 link from a supply that is only live when the thrusters are switched on (or the
+charger is on).
 
 ## More
 

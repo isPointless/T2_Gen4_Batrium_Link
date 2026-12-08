@@ -34,6 +34,7 @@ typedef struct {
     bool       notify;          /* CCCD set on the event characteristic */
     uint8_t    mask;            /* GP_SUB_* */
     uint8_t    tx_seq;
+    int64_t    t_conn;          /* ms, when it connected */
     gp_reasm_t rx;
 } conn_t;
 
@@ -121,6 +122,45 @@ static int64_t  s_pair_lock_until;
 
 static int64_t now_ms(void) { return esp_timer_get_time() / 1000; }
 
+/* Connections that don't pair. A connection takes a slot before it pairs, and advertising
+ * stops when all MAX_CONN are taken: someone in range could hold them all without the PIN
+ * (the owner's tablet then can't connect, and the open connections keep the T2 link
+ * awake). So a connection that isn't encrypted and authenticated within AUTH_TIMEOUT_MS
+ * is closed, and when the last slot is taken, the oldest such connection makes room.
+ * A paired device encrypts within a second of connecting; a first pairing (PIN typed in
+ * by hand) has the whole minute. */
+#define AUTH_TIMEOUT_MS  60000
+#define AUTH_CHECK_MS    5000
+static struct ble_npl_callout s_auth_co;
+
+static void auth_check(struct ble_npl_event *ev)
+{
+    (void)ev;
+    int64_t t = now_ms();
+    for (int i = 0; i < MAX_CONN; i++) {
+        conn_t *c = &s_conn[i];
+        if (c->used && t - c->t_conn > AUTH_TIMEOUT_MS && !secure_enough(c->handle)) {
+            ESP_LOGW(TAG, "connection not paired after %d s: closed", AUTH_TIMEOUT_MS / 1000);
+            ble_gap_terminate(c->handle, BLE_ERR_AUTH_FAIL);
+            c->t_conn = t;                   /* once; the disconnect frees it */
+        }
+    }
+    ble_npl_callout_reset(&s_auth_co, ble_npl_time_ms_to_ticks32(AUTH_CHECK_MS));
+}
+
+/* all slots taken: close the oldest connection that isn't paired (not `keep`) */
+static void make_room(uint16_t keep)
+{
+    conn_t *old = NULL;
+    for (int i = 0; i < MAX_CONN; i++) {
+        conn_t *c = &s_conn[i];
+        if (c->used && c->handle != keep && !secure_enough(c->handle) && (!old || c->t_conn < old->t_conn)) old = c;
+    }
+    if (!old) return;
+    ESP_LOGW(TAG, "all connections taken: closing one that isn't paired");
+    ble_gap_terminate(old->handle, BLE_ERR_REM_USER_CONN_TERM);
+}
+
 
 static int gap_event(struct ble_gap_event *ev, void *arg)
 {
@@ -137,9 +177,11 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
                 c->handle = ev->connect.conn_handle;
                 c->mtu = 23;
                 c->mask = GP_SUB_ALL;
+                c->t_conn = now_ms();
                 gp_reasm_init(&c->rx);
                 c->used = true;
                 ESP_LOGI(TAG, "connected (%d of %d)", ble_link_connections(), MAX_CONN);
+                if (ble_link_connections() == MAX_CONN) make_room(c->handle);
             } else {
                 ble_gap_terminate(ev->connect.conn_handle, BLE_ERR_CONN_LIMIT);
             }
@@ -368,6 +410,8 @@ void ble_link_init(const char *name, uint32_t passkey, ble_link_rx_fn rx, ble_li
     ble_svc_gap_device_name_set(s_name);
     ble_store_config_init();
     forget_pairings_if_new_pin();
+    ble_npl_callout_init(&s_auth_co, nimble_port_get_dflt_eventq(), auth_check, NULL);
+    ble_npl_callout_reset(&s_auth_co, ble_npl_time_ms_to_ticks32(AUTH_CHECK_MS));
     nimble_port_freertos_init(host_task);
 }
 

@@ -25,6 +25,7 @@ mkdir -p "$root/release"
 
 echo "== firmware $ver"
 cd "$root/Gen4_Batrium_T2LINK"
+"$pio" run -t clean >/dev/null   # a changed VERSION is not always picked up by an incremental build
 "$pio" run
 cp .pio/build/t2can/firmware.bin "$root/release/t2link-$ver.bin"
 

@@ -47,8 +47,22 @@ const verCmp = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return
 const kind = (name) => (/\.apk$/i.test(name) ? 'app' : /\.bin$/i.test(name) ? 'fw' : /\.pmtiles$/i.test(name) ? 'map'
     : /waterways.*\.json\.gz$/i.test(name) ? 'route' : null);
 const KIND_LABEL = { app: 'App', fw: 'T2 link firmware', map: 'Map (offline)', route: 'Waterways (routing)' };
+/* Only the newest two releases (vX.Y.Z) are listed, plus those without a version (the map).
+ * Nothing older than the older of the two is installed or flashed: one step back is
+ * possible, further not (the T2 link refuses that itself too, see ota.c). */
+const KEEP_RELEASES = 2;
+function trimReleases(list) {
+    const ver = list.filter((r) => verOf(r.tag_name)).sort((a, b) => verCmp(verOf(b.tag_name), verOf(a.tag_name)));
+    return [...ver.slice(0, KEEP_RELEASES), ...list.filter((r) => !verOf(r.tag_name))];
+}
+/* the oldest version still allowed: the older of the listed releases (null: none known) */
+function versionFloor() {
+    const v = releases.map((r) => verOf(r.tag_name)).filter(Boolean).sort(verCmp);
+    return v.length ? v[0] : null;
+}
+const tooOld = (name) => { const v = verOf(name), f = versionFloor(); return !!(v && f && verCmp(v, f) < 0); };
 let releases = stored('releases', []);
-if (!Array.isArray(releases)) releases = [];
+releases = Array.isArray(releases) ? trimReleases(releases) : [];
 let releasesT = +stored('releasesT', 0);                 /* when the list was fetched from GitHub */
 const dl = new Map();          /* name -> { done, total } while downloading */
 
@@ -73,6 +87,8 @@ function renderUpdates() {
          * fetched is at least as new as the list says */
         const changed = f && url && size && f.size !== size && releasesT > f.time;
         if (d) act = `<small>${d.total ? Math.round(100 * d.done / d.total) : 0} %</small>`;
+        else if (f && (k === 'app' || k === 'fw') && tooOld(name)) act = '<small>too old to install</small>' +
+                          `<button class="btn small" data-do="rm" data-n="${esc(name)}">Delete</button>`;
         else if (changed) act = '<small>changed on GitHub</small>' +
                           `<button class="btn small primary" data-do="dl" data-n="${esc(name)}" data-u="${esc(url)}">Update</button>`;
         else if (f && (k === 'map' || k === 'route')) act = `<small>${mapInUse() === name || (k === 'route' && window.BoatMap && BoatMap.waterways && BoatMap.waterways() === name) ? 'in use' : 'on the tablet'}</small>` +
@@ -100,10 +116,10 @@ window.UPD = {
     onReleases(json, err) {
         if (err) { toast('GitHub: ' + err); return; }
         try {
-            releases = JSON.parse(json).filter((r) => !r.draft).map((r) => ({
+            releases = trimReleases(JSON.parse(json).filter((r) => !r.draft).map((r) => ({
                 name: r.name, tag_name: r.tag_name, published_at: r.published_at, prerelease: r.prerelease,
                 assets: (r.assets || []).map((a) => ({ name: a.name, size: a.size, browser_download_url: a.browser_download_url })),
-            }));
+            })));
             localStorage.setItem('releases', JSON.stringify(releases));
             releasesT = Date.now();
             localStorage.setItem('releasesT', JSON.stringify(releasesT));
@@ -132,6 +148,7 @@ async function installApp(name) {
             Updater.allowInstalls();
         return;
     }
+    if (tooOld(name)) return ask('Too old', `${name} is older than the previous release (${versionFloor().join('.')}). Only the newest and the one before it can be installed.`, { no: false });
     if (!await ask('Install the app update?', `${name}\n\nThe app closes and starts again with the new version. Its settings are kept.`, { yes: 'Install' })) return;
     toast('Installing…');
     Updater.installApk(name);
@@ -141,6 +158,8 @@ async function flashFirmware(name) {
     if (linkState !== 'up') return ask('Not connected', 'Connect to the T2 link first.', { no: false });
     const f = downloaded().find((x) => x.name === name);
     if (!f) return;
+    if (tooOld(name)) return ask('Too old', `${name} is older than the previous release (${versionFloor().join('.')}). ` +
+        'Only the newest firmware and the one before it can be flashed; the T2 link refuses older ones too.', { no: false });
     const cur = link.info ? link.info.fw : '?';
     if (!await ask('Update the T2 link?', `${name} (${Math.round(f.size / 1024)} kB)\nnow: ${cur}\n\n` +
         'It takes one to two minutes. Meanwhile the screens show no new values; the thrusters are not affected. ' +

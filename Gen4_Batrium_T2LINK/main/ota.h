@@ -3,7 +3,8 @@
  * partition. The image is checked (esp_ota_end: format, checksum, SHA-256; and it must
  * be this project's), then booted. With rollback enabled, a new image that doesn't
  * reach ota_confirm() (it crashes or resets first) is replaced by the previous one at
- * the next start.
+ * the next start. Rollback limit: an image older than the version this device ran before
+ * its newest one is refused (one step back is allowed, further not; see ota.c).
  */
 #pragma once
 #include <stdbool.h>
@@ -19,7 +20,8 @@ void    ota_abort(void);
 /* An update is running (no deep sleep meanwhile); conn: whose. */
 bool    ota_active(void);
 bool    ota_owned_by(uint16_t conn);
-/* Mark the running image good (first start after an update); call once all is up. */
+/* Mark the running image good (first start after an update) and move the rollback limit
+ * up when this version is the newest so far; call once all is up. */
 void    ota_confirm(void);
 /* For the console: running version, partition, state. */
 void    ota_describe(char *buf, size_t len);

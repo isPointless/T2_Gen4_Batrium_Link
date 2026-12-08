@@ -214,7 +214,7 @@ function routeChoices() {
             ? `<span class="warn">⚠ ${x.issues.length} problem${x.issues.length === 1 ? '' : 's'}</span>`
             : '<span class="ok">✓ fits, as far as known</span>';
         return `<button class="ropt${k === routeSel ? ' on' : ''}" data-pin="pick" data-i="${k}"${routes.length < 2 ? ' disabled' : ''}>` +
-            `<i></i><span><b>${name}</b> ${fmtKm(x.route.meters)}${k ? ` (+${fmtKm(x.route.meters - base)})` : ''} · ${routeTime(x.route.meters)}` +
+            `<i></i><span><b>${esc(name)}</b> ${fmtKm(x.route.meters)}${k ? ` (+${fmtKm(x.route.meters - base)})` : ''} · ${routeTime(x.route.meters)}` +
             `<small>${state}</small></span></button>`;
     };
     return `<div class="routes">${routes.map(line).join('')}</div><p class="note">at ${speedText()}</p>`;

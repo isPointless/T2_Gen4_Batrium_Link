@@ -182,7 +182,7 @@ $('#btn-perm').onclick = () => {
 window.addEventListener('resize', () => { if (screen === 'home') layoutHome(); });
 $('#about').textContent = `Gen4 Boat ${window.Device ? Device.appVersion() : (typeof WEB_VERSION !== 'undefined' ? WEB_VERSION : '')}` +
     ` — Gen4 thrusters and Batrium battery, read by the T2 link (LilyGO T-2Can) and received over Bluetooth LE.` +
-    (IN_APP ? '' : ' Website version: viewing only; the T2 link\u2019s settings are changed in the Android app.');
+    (IN_APP ? '' : ' Website version: viewing only (and the Bluetooth PIN); the T2 link\u2019s other settings are changed in the Android app.');
 applyBrightness();
 gpsStart();
 setInterval(tick, 150);

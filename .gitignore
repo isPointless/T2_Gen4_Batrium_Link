@@ -26,6 +26,7 @@ release/
 # (private/devkit), third-party datasheets and schematics (private/docs, see
 # docs/SOURCES.md for where to get them).
 private/
+Gen4_T2LINK_DevKit/
 *.jks
 *.keystore
 keystore.properties

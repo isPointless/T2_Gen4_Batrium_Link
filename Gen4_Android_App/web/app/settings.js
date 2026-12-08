@@ -123,7 +123,8 @@ function t2Locked() { return linkState === 'up' && !!link.settings && link.setti
 const LOCK_LIST = '\u2022 the thruster bus (CAN B) bit rate\n\u2022 the battery bus (CAN A) bit rate and the Batrium base address\n' +
     '\u2022 the charger: which bus, charge voltage and current, low-current mode, the charger status for the Batrium, ' +
     'the charge flag values, the charger test\n\u2022 sleep: on or off, when, while connected, the charger check, the battery wake-up ' +
-    '(a T2 link kept awake drains the battery)\n\u2022 the Bluetooth PIN and the boat name';
+    '(a T2 link kept awake drains the battery)\n\u2022 the Bluetooth PIN and the boat name\n' +
+    '\u2022 installing older firmware over Bluetooth (newer still works)';
 
 function renderLock() {
     const up = linkState === 'up' && link.settings, has = up && link.settings.blelock !== undefined, on = t2Locked();

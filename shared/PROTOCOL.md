@@ -235,7 +235,7 @@ The same settings as the console, with the same ranges. Each is saved at once.
 | 31 | spoofv | 0 | 0, 1–10000 | its voltage, 0.1 V; 0 = the shunt's voltage |
 | 32 | spoofa | 10 | 1–3000 | its current, 0.1 A |
 | 33 | chgon | 5 | 1–255 | the Batrium charge flag values meaning "charging on", bit n = value n (5: values 0 and 2) |
-| 34 | blelock | 0 | 0–1 | hardware settings locked (since 1.3.6): CAN bit rates, Batrium base address, charger settings 25–33, the spoof test (0x97), the sleep settings (9, 10, 15, 16, 18, 19), the PIN (20) and NAME (0x9A) give BUSY (6) "locked". A client can set 1; 0 only over USB (console, web flasher) |
+| 34 | blelock | 0 | 0–1 | hardware settings locked (since 1.3.6): CAN bit rates, Batrium base address, charger settings 25–33, the spoof test (0x97), the sleep settings (9, 10, 15, 16, 18, 19), the PIN (20) and NAME (0x9A) give BUSY (6) "locked"; since 1.3.7 also older firmware (see "Firmware update"). A client can set 1; 0 only over USB (console, web flasher) |
 | 20 | blepin | 654321 | 0–999999 | BLE pairing passkey (6 digits; always required); the device restarts (status 9) and forgets all pairings |
 
 A client can only read and change the passkey once it is connected and paired. The clients
@@ -284,6 +284,10 @@ A client sends a new firmware image (the `firmware.bin` of a build) in order:
    - **Rollback limit (since 1.3.6):** an image older than the version the device ran
      before its newest one is refused ("older than x.y.z (rollback limit)"). One step back
      works, further back not. A USB flash is not limited.
+   - **Locked (since 1.3.7):** while setting 34 (`blelock`) is 1, an image older than the
+     running firmware is refused ("locked: older firmware only over USB"): already at the
+     first OTA_DATA (from the image's version), and again at OTA_END. An older version may
+     not have the lock and would undo it. Newer firmware is accepted.
 
 `OTA_ABORT`, or the client disconnecting, ends an update. Only one client at a time can
 update.

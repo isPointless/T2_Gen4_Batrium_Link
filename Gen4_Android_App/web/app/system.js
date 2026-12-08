@@ -64,6 +64,12 @@ function versionFloor() {
     const v = releases.map((r) => verOf(r.tag_name)).filter(Boolean).sort(verCmp);
     return v.length ? v[0] : null;
 }
+/* the T2 link's settings are locked: it takes no firmware older than it runs (ota.c), so an
+ * older version (maybe one without the lock) can't undo the lock; that needs USB */
+function lockedOlder(name) {
+    const v = verOf(name), cur = verOf(linkState === 'up' && link.info ? link.info.fw : '');
+    return typeof t2Locked === 'function' && t2Locked() && !!(v && cur && verCmp(v, cur) < 0);
+}
 const tooOld = (name) => { const v = verOf(name), f = versionFloor(); return !!(v && f && verCmp(v, f) < 0); };
 let releases = stored('releases', []);
 releases = Array.isArray(releases) ? trimReleases(releases) : [];
@@ -92,6 +98,8 @@ function renderUpdates() {
         const changed = f && url && size && f.size !== size && releasesT > f.time;
         if (d) act = `<small>${d.total ? Math.round(100 * d.done / d.total) : 0} %</small>`;
         else if (f && (k === 'app' || k === 'fw') && tooOld(name)) act = '<small>too old to install</small>' +
+                          `<button class="btn small" data-do="rm" data-n="${esc(name)}">Delete</button>`;
+        else if (f && k === 'fw' && lockedOlder(name)) act = '<small>locked: older firmware only over USB</small>' +
                           `<button class="btn small" data-do="rm" data-n="${esc(name)}">Delete</button>`;
         else if (changed) act = '<small>changed on GitHub</small>' +
                           `<button class="btn small primary" data-do="dl" data-n="${esc(name)}" data-u="${esc(url)}">Update</button>`;
@@ -164,6 +172,9 @@ async function flashFirmware(name) {
     if (!f) return;
     if (tooOld(name)) return ask('Too old', `${name} is older than the previous release (${versionFloor().join('.')}). ` +
         'Only the newest firmware and the one before it can be flashed; the T2 link refuses older ones too.', { no: false });
+    if (lockedOlder(name)) return ask('Locked', `${name} is older than the firmware the T2 link runs. While its settings are ` +
+        'locked it only takes newer firmware over Bluetooth: an older version might not have the lock. Unlock it over USB ' +
+        '(the flasher page, \u201CSettings lock\u201D) first, or install the older firmware from the flasher page.', { no: false });
     const cur = link.info ? link.info.fw : '?';
     if (!await ask('Update the T2 link?', `${name} (${Math.round(f.size / 1024)} kB)\nnow: ${cur}\n\n` +
         'It takes one to two minutes. Meanwhile the screens show no new values; the thrusters are not affected. ' +

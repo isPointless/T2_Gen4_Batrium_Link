@@ -88,7 +88,8 @@ console command or Bluetooth request can change it:
 - **Lock:** the hardware settings can be locked: the CAN bit rates, the Batrium base
   address, all charger settings (and the spoof test), the sleep settings (a T2 link kept
   awake drains the battery), the Bluetooth PIN and the boat name can then not be changed
-  over Bluetooth ("locked: change it over USB"). The app can lock
+  over Bluetooth, and no firmware older than the running one is installed over Bluetooth
+  (an older version may not have the lock; newer still works) ("locked: change it over USB"). The app can lock
   (Settings → Advanced → Lock, with a confirmation that lists them; setting `blelock` 1), but
   never unlock: only USB does (`ble lock off` or `blelock 0` in the console, or "Settings
   lock" on the flasher page). Locked rows are greyed out in the app; a tap says why. Off by
@@ -417,7 +418,8 @@ pio device monitor
 
 ### Testing without the boat
 
-With a CANable (slcan firmware) on **CAN B**, two simulated thrusters:
+The simulators are in the dev kit (`Gen4_T2LINK_DevKit/`), which is kept locally and is not
+in this repository. With a CANable (slcan firmware) on **CAN B**, two simulated thrusters:
 
 ```
 python Gen4_T2LINK_DevKit/sim/gen4_sim.py --bitrate 250000 --node 2 3 --demo --server2 0x681 0x6A1

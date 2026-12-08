@@ -24,7 +24,7 @@ Gen4_Android_App/             the Android app
   app/src/main/assets/map     map style and label fonts (Noto Sans, OFL)
   web/                        the screens (index.html#demo: made-up values in any browser); app/: the code, one
                               file per area (build_web.py joins them into app.js); boats/: the default drawing
-Gen4_T2LINK_DevKit/           simulators (Gen4 with PDOs, Batrium + charger), host build of the core, bench tools
+Gen4_T2LINK_DevKit/           (local only, not in git) simulators, host build of the core, bench tools
 shared/
   components/gen4core         Gen4 over CANopen: SDO, discovery, polling, PDOs, views, faults, configuration
   components/gen4proto        the BLE data protocol (C)

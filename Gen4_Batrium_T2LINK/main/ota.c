@@ -10,6 +10,7 @@
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
 #include "nvs.h"
+#include "app.h"
 #include "gen4_proto.h"
 
 static const char *TAG = "ota";
@@ -91,6 +92,17 @@ static void floor_update(void)
     if (floor) ESP_LOGI(TAG, "rollback limit: updates older than %s are refused", t);
 }
 
+/* While the settings are locked (blelock, see remote.c) an update may not be older than
+ * the running firmware: an older version could be one without the lock (1.3.5), and
+ * installing it would undo the lock. Going back needs USB (unlock, or flash over USB). */
+static bool locked_downgrade(const char *version)
+{
+    if (!g_cfg.ble_lock) return false;
+    uint32_t nv = ver_pack(version), me = ver_pack(esp_app_get_description()->version);
+    return !nv || !me || nv < me;
+}
+#define LOCKED_TEXT "locked: older firmware only over USB"   /* fits GP_STR_MAX */
+
 bool ota_active(void) { return s_active; }
 
 void ota_expire(uint32_t idle_ms)
@@ -134,6 +146,16 @@ uint8_t ota_data(uint16_t conn, uint32_t offset, const uint8_t *data, uint16_t l
     }
     if (s_next + len > s_size) { ota_abort(); return fail(why, n, "more data than announced"); }
     if (offset == 0 && (len < 1 || data[0] != 0xE9)) { ota_abort(); return fail(why, n, "not an ESP32 image"); }
+    if (offset == 0 && g_cfg.ble_lock) {
+        /* the image's version, from its app description (after the image and first segment
+         * headers, 24 + 8 bytes): refused at once rather than after the whole transfer. Not
+         * yet checked against the signature: ota_end checks it again on the verified image. */
+        esp_app_desc_t d;
+        if (len < 32 + sizeof(d)) { ota_abort(); return fail(why, n, "first part too short"); }
+        memcpy(&d, data + 32, sizeof(d));
+        d.version[sizeof(d.version) - 1] = '\0';
+        if (d.magic_word != ESP_APP_DESC_MAGIC_WORD || locked_downgrade(d.version)) { ota_abort(); return fail(why, n, LOCKED_TEXT); }
+    }
     esp_err_t e = esp_ota_write(s_h, data, len);
     if (e != ESP_OK) { ota_abort(); return fail(why, n, esp_err_to_name(e)); }
     s_next += len;
@@ -154,6 +176,7 @@ uint8_t ota_end(uint16_t conn, char *why, size_t n)
     const esp_app_desc_t *me = esp_app_get_description();
     if (strncmp(d.project_name, me->project_name, sizeof(d.project_name)) != 0)
         return fail(why, n, "not T2 link firmware");
+    if (locked_downgrade(d.version)) return fail(why, n, LOCKED_TEXT);
     uint32_t high, floor, nv = ver_pack(d.version);
     floor_get(&high, &floor);
     if (floor && nv < floor) {

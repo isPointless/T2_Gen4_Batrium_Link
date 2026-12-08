@@ -172,7 +172,7 @@ function wire(l) {
     l.on('layout', () => { if (l === link && linkState === 'up') syncLayout(l).then(() => configureNodes()).then(() => applyViews()); });
     l.on('ready', () => render());
     l.on('online', () => applyViews());
-    l.on('config', () => { if (screen === 'settings') { for (const f of T2_FORMS) f.render(); renderLock(); } });
+    l.on('config', () => { if (screen === 'settings') { for (const f of T2_FORMS) f.render(); renderLock(); if (tab === 'system') renderUpdates(); } });
     l.on('error', (e) => console.log('gen4link: ' + (e && e.message)));
 }
 

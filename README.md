@@ -61,7 +61,11 @@ The T2 link has two CAN connectors:
 - **Wiring:** on each connector, connect CAN H to CAN H, CAN L to CAN L, and GND to the
   bus's ground.
 - **Ends of the bus:** a CAN bus needs a 120 Ω resistor at each of its two ends. The board
-  has one on each connector, so put the T2 link at one end of each bus.
+  has one built in on each connector, and it **can't be switched off** (no jumper or
+  switch). So put the T2 link at one end of each bus, and remove or switch off the
+  terminator that was at that end (e.g. a terminating plug, or a device's own termination).
+  A bus with three terminators (about 40 Ω instead of 60 Ω between CAN H and CAN L, measured
+  with everything off) gives errors.
 - **Power:** 12–24 V on the screw terminal, or a 5 V USB-C supply.
 
 More detail, including bit rates and what to do if the charger and the battery talk at

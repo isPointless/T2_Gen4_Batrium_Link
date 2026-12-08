@@ -92,9 +92,12 @@ console command or Bluetooth request can change it:
   - B's receive line can wake the ESP32 directly.
   - A's controller can wake it too: in its sleep mode it pulls its interrupt line
     (GPIO8) low on bus activity.
-- **Termination:** both connectors have a 120 Ω terminating resistor on the board. Without
-  proper termination at both ends of a bus you get errors (`can` shows `bus-err`, REC,
-  TEC).
+- **Termination:** both connectors have a 120 Ω terminating resistor on the board (RZ1,
+  RZ2 in LilyGO's schematic), fixed: it can't be switched off. The T2 link therefore has
+  to sit at one end of each bus, in place of the terminator that was there. Without
+  proper termination at both ends of a bus, or with a third terminator, you get errors
+  (`can` shows `bus-err`, REC, TEC). Check with everything off: about 60 Ω between CAN H
+  and CAN L is right, about 40 Ω means one terminator too many.
 - **Power:** USB-C, or 12–24 V on the screw terminal.
 - **Batrium and charger on one bus:** they must use the same bit rate. The WatchMon's
   default is 500 kbit/s, the TC charger's standard 250 kbit/s (125 / 500 to order). Set

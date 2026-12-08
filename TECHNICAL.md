@@ -63,17 +63,35 @@ cd Gen4_Android_App && ./gradlew assembleRelease && adb install -r app/build/out
 ## Releases
 
 ```
-tools/release.sh              release/t2link-<version>.bin, release/gen4boat-<version>.apk
-tools/release.sh --publish    and create the GitHub release v<version> (gh CLI)
+tools/release.sh              release/t2link-<version>.bin, release/gen4boat-<version>.apk (clean build)
+tools/release.sh --publish    and: create the GitHub release v<version>, remove the older releases,
+                              deploy the website from main (gh CLI, logged in: gh auth login)
+tools/release.sh --prune      only remove the older releases
 python3 tools/web_flasher.py  the website locally (web-flasher/; serve it with python3 -m http.server)
 ```
 
+**Making a release:**
+
+1. Set the new version in `VERSION` (one version for the firmware and the app).
+2. Run the tests (`shared/tests/host/run.sh`; in `shared/`: `node clients/js/test/test.js`).
+3. Commit on `main`, tag it and push both: `git tag -a v<version> -m "..."`,
+   `git push origin main v<version>`.
+4. `tools/release.sh --publish`. It builds both, signed (the firmware with
+   `private/firmware/`, the app with `private/android/`), creates the release with the two
+   files, deletes every versioned release except the newest two (their git tags stay; the
+   release `map` isn't touched), and starts the website workflow on `main`.
+
+- **Why only two releases:** the app lists only the newest two, and a T2 link refuses
+  firmware older than the version it ran before its newest (rollback limit, `ota.c`).
 - **The app's view of a release:** it lists the GitHub releases and uses their `*.apk`
   and `*.bin` files.
-- **The website:** pushing the tag `v<version>` (which `--publish` does) runs
-  `.github/workflows/pages.yml`: host tests, firmware build, flasher and display on GitHub
-  Pages. One-time: Settings → Pages → Source: "GitHub Actions". The `.apk` is not built
-  there (it needs the signing key).
+- **The website:** `.github/workflows/pages.yml` (host tests, firmware build, flasher and
+  display on GitHub Pages) runs only when started: by `--publish`, or by hand (Actions →
+  Run workflow, on `main`). Not on the tag push: the github-pages environment deploys only
+  from `main`. The page says `v<version>` when that tag exists and the firmware and app
+  sources haven't changed since it, else "development build". One-time: Settings → Pages
+  → Source: "GitHub Actions", and the secret `T2LINK_SIGNING_KEY`. The `.apk` is not
+  built there (it needs the app's signing key).
 
 ## Not in this repository: `private/`
 

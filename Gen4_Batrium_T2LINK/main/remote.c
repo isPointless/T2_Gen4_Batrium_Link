@@ -26,6 +26,7 @@
 #include "gen4_signals.h"
 #include "monitor.h"
 #include "ota.h"
+#include "store.h"
 
 static const char *TAG = "remote";
 
@@ -233,12 +234,95 @@ static gen4_node_t *configured(uint8_t id) { return id ? gen4_bus_node(&g_bus, i
 
 static uint8_t saved(void) { return app_cfg_save() ? GP_OK : GP_E_STORAGE; }
 
+/* Flash writes caused by clients: a budget, so a client that keeps changing things can't
+ * wear out the settings' flash (NVS, about 100 000 erase cycles per sector). FLASH_BURST
+ * at once (a Save in the app is about 15), then one per FLASH_REFILL_MS: at that rate
+ * the flash lasts years even under a deliberate flood. Checked before a request changes
+ * anything, so a refused one leaves nothing half done. The USB console isn't limited. */
+#define FLASH_BURST     30
+#define FLASH_REFILL_MS 20000
+static int32_t s_flash_tok = FLASH_BURST;
+static int64_t s_flash_t;
+
+static bool flash_take(void)
+{
+    int64_t t = esp_timer_get_time() / 1000;
+    if (!s_flash_t) s_flash_t = t;
+    int32_t add = (int32_t)((t - s_flash_t) / FLASH_REFILL_MS);
+    if (add > 0) {
+        s_flash_tok = s_flash_tok + add > FLASH_BURST ? FLASH_BURST : s_flash_tok + add;
+        s_flash_t += (int64_t)add * FLASH_REFILL_MS;
+    }
+    if (s_flash_tok <= 0) return false;
+    s_flash_tok--;
+    return true;
+}
+
+/* With the lock on: what a client can't change. The hardware side: the thruster bus's bit
+ * rate (a wrong one silences the T2 link, see can_twai.c), the battery bus, everything that
+ * commands or fakes the charger, the sleep settings (battery drain), and the Bluetooth PIN
+ * (and the boat name, GP_REQ_NAME).
+ * A client can switch the lock on (setting blelock 1), never off: that is only over USB
+ * (console "ble lock off" or "blelock 0", the web flasher). Locking only restricts. */
+static bool locked_setting(uint8_t id)
+{
+    switch (id) {
+    case GP_SET_CAN_KBIT: case GP_SET_BMS_KBIT: case GP_SET_BMS_BASE:
+    case GP_SET_CHG_BUS: case GP_SET_CHG_V: case GP_SET_CHG_A: case GP_SET_CHG_LOW_A: case GP_SET_CHG_LOW_MV:
+    case GP_SET_SPOOF: case GP_SET_SPOOF_V: case GP_SET_SPOOF_A: case GP_SET_CHG_ON:
+    case GP_SET_BLE_PIN:
+    /* sleep: kept awake for good, the T2 link drains the boat's battery */
+    case GP_SET_SLEEP_ON: case GP_SET_SLEEP_IDLE_S: case GP_SET_SLEEP_CONN:
+    case GP_SET_CHG_CHECK_MIN: case GP_SET_CHG_LISTEN_S: case GP_SET_BMS_WAKE_S:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* refused because of the lock (checked first: a refused request costs no flash budget) */
+static bool refused_by_lock(const gp_msg_t *q)
+{
+    if (q->type == GP_REQ_SET && q->u.req.setting == GP_SET_BLE_LOCK && q->u.req.value == 0 && g_cfg.ble_lock) {
+        snprintf(s_why, sizeof(s_why), "unlock over USB only");
+        return true;
+    }
+    if (!g_cfg.ble_lock) return false;
+    if ((q->type == GP_REQ_SET && locked_setting(q->u.req.setting)) || q->type == GP_REQ_NAME || q->type == GP_REQ_CHG_TEST) {
+        snprintf(s_why, sizeof(s_why), "locked: change it over USB");
+        return true;
+    }
+    return false;
+}
+
+/* does this request write the flash? (a setting set to its current value doesn't) */
+static bool writes_flash(const gp_msg_t *q)
+{
+    switch (q->type) {
+    case GP_REQ_NODE_ADD: case GP_REQ_NODE_DEL: case GP_REQ_SIG_SET: case GP_REQ_SIG_DEL:
+    case GP_REQ_SIG_CLEAR: case GP_REQ_RESYNC: case GP_REQ_NAME:
+        return true;
+    case GP_REQ_SET:
+        return app_setting(q->u.req.setting) && app_setting_get(q->u.req.setting) != q->u.req.value;
+    case GP_REQ_LAYOUT_PUT:                              /* the last part (or a delete) is stored */
+        return (uint32_t)q->u.layout.offset + q->u.layout.n >= q->u.layout.total;
+    default:
+        return false;
+    }
+}
+
 /* returns the RESULT status */
 static uint8_t execute(const gp_msg_t *q)
 {
     static gp_msg_t m;
     const uint8_t node = q->u.req.node;
     gen4_node_t *n;
+
+    if (refused_by_lock(q)) return GP_E_BUSY;
+    if (writes_flash(q) && !flash_take()) {
+        snprintf(s_why, sizeof(s_why), "too many changes: try again in a minute");
+        return GP_E_BUSY;
+    }
 
     switch (q->type) {
     case GP_REQ_INFO:
@@ -383,6 +467,37 @@ static uint8_t execute(const gp_msg_t *q)
         if (ota_owned_by(s_conn)) ota_abort();
         return GP_OK;
 
+    case GP_REQ_LAYOUT_GET: {
+        static uint8_t lay[GP_LAYOUT_MAX];               /* request task only */
+        size_t len = store_layout_get(lay, sizeof(lay));
+        for (size_t off = 0; off < len; off += GP_LAYOUT_CHUNK) {
+            memset(&m, 0, sizeof(m));
+            m.type = GP_LAYOUT;
+            m.u.layout.total = (uint16_t)len;
+            m.u.layout.offset = (uint16_t)off;
+            m.u.layout.n = (uint16_t)(len - off < GP_LAYOUT_CHUNK ? len - off : GP_LAYOUT_CHUNK);
+            m.u.layout.data = lay + off;
+            reply(&m);
+        }
+        return GP_OK;
+    }
+    case GP_REQ_LAYOUT_PUT: {
+        bool done = false;
+        uint8_t st = store_layout_put(s_conn, q->u.layout.total, q->u.layout.offset, q->u.layout.data, q->u.layout.n,
+                                      &done, s_why, sizeof(s_why));
+        if (st == GP_OK && done) remote_notify_event(GP_EV_LAYOUT, 0);   /* every client loads it */
+        return st;
+    }
+    case GP_REQ_NAME: {
+        uint8_t st = store_set_name(q->u.name.name, s_why, sizeof(s_why));
+        if (st == GP_OK) {
+            char name[32];
+            store_ble_name(name, sizeof(name));
+            ble_link_rename(name);                      /* at once; the connections stay */
+        }
+        return st;
+    }
+
     case GP_REQ_VIEW: {
         if (!(n = configured(q->u.view.node))) return GP_E_NODE;
         const gen4_signal_t *sigs[GP_MAX_ITEMS];
@@ -420,9 +535,12 @@ static void req_task(void *arg)
     static req_t r;
     static gp_msg_t q;
     for (;;) {
-        if (xQueueReceive(s_reqq, &r, portMAX_DELAY) != pdTRUE) continue;
+        bool got = xQueueReceive(s_reqq, &r, pdMS_TO_TICKS(1000)) == pdTRUE;
+        ota_expire(30000);                      /* an update started and left: given up after 30 s */
+        if (!got) continue;
         if (r.len == 0) {                       /* client gone: end the views it set, its update */
             if (ota_owned_by(r.conn)) ota_abort();
+            store_client_gone(r.conn);
             for (int i = 0; i < GEN4_MAX_NODES; i++) {
                 gen4_node_t *x = &g_bus.nodes[i];
                 if (x->used && s_view[x->id].on && s_view[x->id].conn == r.conn) {

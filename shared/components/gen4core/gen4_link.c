@@ -56,6 +56,7 @@ static void heard(gen4_bus_t *b, uint8_t id, uint8_t src, uint32_t t)
     if (id < 1 || id > 127) return;
     gen4_seen_t *s = &b->seen[id];
     bool first = !s->seen;
+    bool back = s->seen && t - s->t_last >= b->alive_ms;     /* heard again after it went offline */
     if (first) {
         memset(s, 0, sizeof(*s));
         s->nmt = 0xFF;
@@ -65,7 +66,9 @@ static void heard(gen4_bus_t *b, uint8_t id, uint8_t src, uint32_t t)
     }
     s->src |= src;
     s->t_last = t;
-    if (first) emit(b, GEN4_EVT_SEEN, id, find_node(b, id), NULL, s);
+    /* first heard, or back (a key switched on again): clients see it alive before it is
+     * identified and polled ("starting up") */
+    if (first || back) emit(b, GEN4_EVT_SEEN, id, find_node(b, id), NULL, s);
 }
 
 bool gen4_bus_alive(const gen4_bus_t *b, uint8_t id)
@@ -98,7 +101,10 @@ static void scout_finish(gen4_bus_t *b)
     uint32_t t = now(b);
     b->scout_id = 0;
 
-    if (!b->scout_has_vendor && b->scout_timeout) {
+    /* no vendor ID read: it didn't answer, or it aborted the reads (a Gen4 does while it
+     * is still starting after the key is switched on). Not "another device": try again
+     * later. Every CANopen device has 0x1018 sub 1. */
+    if (!b->scout_has_vendor) {
         s->id_state = GEN4_ID_NO_ANSWER;
         uint8_t k = s->id_fails < sizeof(ident_backoff_ms) / sizeof(ident_backoff_ms[0])
                   ? s->id_fails : (uint8_t)(sizeof(ident_backoff_ms) / sizeof(ident_backoff_ms[0]) - 1);
@@ -121,6 +127,12 @@ static void scout_finish(gen4_bus_t *b)
     gen4_node_t *n = find_node(b, id);
     emit(b, GEN4_EVT_IDENT, id, n, NULL, s);
     if (n && s->id_state == GEN4_ID_GEN4) emit(b, GEN4_EVT_CHANNEL, id, n, NULL, s);
+    if (s->boot_again) {                                 /* it restarted meanwhile: once more */
+        s->boot_again = false;
+        s->id_state = GEN4_ID_UNKNOWN;
+        s->id_fails = 0;
+        s->t_id_next = t + b->node_boot_ms;
+    }
 }
 
 /* -------------------------------------------------- the node's own SDO server */
@@ -315,7 +327,7 @@ static bool wants_ident(const gen4_bus_t *b, uint8_t id, uint32_t t)
 {
     const gen4_seen_t *s = &b->seen[id];
     if (!s->seen || t - s->t_last >= b->alive_ms) return false;      /* only nodes heard now */
-    if (s->id_state == GEN4_ID_UNKNOWN) return true;
+    if (s->id_state == GEN4_ID_UNKNOWN) return due(t, s->t_id_next);
     return s->id_state == GEN4_ID_NO_ANSWER && s->id_fails < b->ident_tries && due(t, s->t_id_next);
 }
 
@@ -417,7 +429,8 @@ static void pdo_clear(gen4_node_t *n)
     memset(&n->pdo, 0, sizeof(n->pdo));
 }
 
-/* a frame on 0x180..0x57F: decoded for a configured node whose enabled TPDO it is */
+/* a frame on 0x101..0x57F: decoded for a configured node whose enabled TPDO it is. A TPDO
+ * may have a COB-ID of its own, also below the defaults (e.g. 0x168, set up in DVT) */
 static bool pdo_frame(gen4_bus_t *b, const can_frame_t *f, uint32_t t)
 {
     bool hit = false;
@@ -439,7 +452,7 @@ static bool pdo_frame(gen4_bus_t *b, const can_frame_t *f, uint32_t t)
             }
             decoded = true;
         }
-        if ((f->id & 0x7Fu) == n->id && f->id < 0x500u) ps->heard[(f->id - 0x180u) >> 8]++;
+        if ((f->id & 0x7Fu) == n->id && f->id >= 0x180u && f->id < 0x500u) ps->heard[(f->id - 0x180u) >> 8]++;
         hit |= decoded;
     }
     return hit;
@@ -698,7 +711,8 @@ void gen4_bus_on_frame(gen4_bus_t *b, const can_frame_t *f)
     }
     if (routed) return;
 
-    if (b->use_pdo && f->id >= 0x180u && f->id < 0x580u && pdo_frame(b, f, t)) return;
+    /* not NMT, SYNC, EMCY (0x000..0x0FF) or TIME (0x100); SDO and heartbeat lie above */
+    if (b->use_pdo && f->id > 0x100u && f->id < 0x580u && pdo_frame(b, f, t)) return;
 
     if (f->id >= 0x581u && f->id <= 0x5FFu) {                    /* someone's SDO server answers */
         heard(b, (uint8_t)(f->id - 0x580u), GEN4_SEEN_SDO, t);
@@ -712,10 +726,13 @@ void gen4_bus_on_frame(gen4_bus_t *b, const can_frame_t *f)
         s->t_heartbeat = t;
         if (f->dlc >= 1) {
             s->nmt = f->data[0] & 0x7Fu;
-            if (f->data[0] == 0x00 && s->id_state != GEN4_ID_BUSY) {  /* boot-up: (re)identify */
-                s->id_state = GEN4_ID_UNKNOWN;
-                s->id_fails = 0;
-                s->t_id_next = t;
+            if (f->data[0] == 0x00) {                                 /* boot-up: (re)identify */
+                if (s->id_state == GEN4_ID_BUSY) s->boot_again = true;   /* after this one */
+                else {
+                    s->id_state = GEN4_ID_UNKNOWN;
+                    s->id_fails = 0;
+                    s->t_id_next = t + b->node_boot_ms;          /* let it start first */
+                }
             }
         }
         return;

@@ -74,7 +74,7 @@
   <section id="scr-settings" class="screen" hidden>
     <nav id="tabs">
       <button data-tab="basic" class="on">Basic</button>
-      <button data-tab="display">Display</button>
+      <button data-tab="display" class="app-only">Display</button>
       <button data-tab="maps" class="app-only">Maps &amp; navigation</button>
       <button data-tab="advanced" class="app-only">Advanced</button>
       <button data-tab="system" class="app-only">Updates &amp; kiosk</button>
@@ -103,16 +103,34 @@
         <h3>T2 LINK</h3>
         <div class="set"><label>Connection</label><span id="set-conn" class="val"></span></div>
         <div class="set"><label>Choose another T2 link</label><button class="btn" id="btn-choose">Search&hellip;</button></div>
-        <div class="set"><label>Bluetooth PIN<small>the T2 link only pairs with it; default 654321: change it</small></label>
+        <div class="set" id="pin-row"><label>Bluetooth PIN and boat name<small>the T2 link only pairs with the PIN; default 654321: change it</small></label>
           <div class="ctl"><span class="note" id="pin-msg"></span><button class="btn" id="btn-pinchange">Change Bluetooth PIN&hellip;</button></div></div>
         <div class="app-only">
+          <h3>SLEEP</h3>
           <div id="t2-basic"></div>
           <div class="saverow"><span class="note" id="t2-basic-msg"></span><button class="btn primary" id="t2-basic-save" disabled>Save on the T2 link</button></div>
           <p class="note">Sleep saves the boat's battery: the T2 link sleeps when the thrusters are off, and wakes up
-            when they are switched on. While asleep it can look for the shore charger now and then, so it already reads
-            the battery when you come back to a charging boat. Bluetooth stays off on those short checks unless the
-            charger is found.</p>
+            when they are switched on. While asleep it can wake now and then to look for the shore charger: if the
+            charger is on, it stays awake and reads the battery while it charges. Bluetooth stays off on those short
+            checks unless the charger is found. More under Advanced &rarr; Sleep.</p>
         </div>
+
+        <h3>ABOUT</h3>
+        <div class="set"><label>About this app<small>versions, and the manual on GitHub (QR code)</small></label>
+          <button class="btn" id="btn-about">About&hellip;</button></div>
+      </div>
+
+      <!-- ---------------- about (from Basic) -->
+      <div class="tab" id="tab-about" hidden>
+        <div class="saverow"><button class="btn" id="btn-about-back">&lsaquo; Basic</button></div>
+        <h3>GEN4 BOAT</h3>
+        <p class="note" id="about"></p>
+        <div class="set"><label>This app</label><span id="about-app" class="val"></span></div>
+        <div class="set"><label>T2 link</label><span id="about-t2" class="val"></span></div>
+        <h3>MANUAL</h3>
+        <div class="about-qr"><img src="manual-qr.svg" alt="QR code to the manual on GitHub" width="222" height="222">
+          <p>Scan with a phone to open the manual on GitHub:<br><b>github.com/isPointless/T2_Gen4_Batrium_Link</b><br>
+            The README there explains the set-up; FUNCTION_GUIDE.md every setting.</p></div>
       </div>
 
       <!-- ---------------- display: boat, cards, what each shows -->
@@ -171,27 +189,51 @@
 
       <!-- ---------------- advanced: the T2 link's CAN and polling settings -->
       <div class="tab" id="tab-advanced" hidden>
+        <nav class="subtabs" id="subtabs">
+          <button data-sub="can" class="on">CAN &amp; controllers</button><button data-sub="sleep">Sleep</button>
+          <button data-sub="chg">Chargers</button><button data-sub="lock">Lock</button></nav>
+
+        <div class="sub" id="sub-can">
         <h3>THRUSTER DIRECTIONS</h3>
         <div id="dirs"></div>
-        <h3>T2 LINK (CAN)</h3>
+        <h3>CAN AND POLLING</h3>
         <div id="t2-adv"></div>
         <div class="saverow"><span class="note" id="t2-adv-msg"></span><button class="btn primary" id="t2-adv-save" disabled>Save on the T2 link</button></div>
         <div class="set"><label>Poll all signals afresh</label><button class="btn" id="btn-monreset">&#x21BB; Reset</button></div>
         <div class="set"><label>CAN A (battery)</label><span id="set-bms" class="val"></span></div>
+        </div>
 
-        <h3>CHARGER CONTROL</h3>
+        <div class="sub" id="sub-sleep" hidden>
+        <h3>SLEEP</h3>
+        <div id="t2-sleep"></div>
+        <div class="saverow"><span class="note" id="t2-sleep-msg"></span><button class="btn primary" id="t2-sleep-save" disabled>Save on the T2 link</button></div>
+        <p class="note">Sleep on or off, sleep while connected and the charger check are under Basic.</p>
+        </div>
+
+        <div class="sub" id="sub-chg" hidden>
+        <h3>TC CHARGER</h3>
         <p class="note">CAN A is the battery bus (the Batrium, 500 kbit/s); CAN B is the thrusters’ bus (the Gen4s, 250 kbit/s).
           With the TC charger on CAN B, the T2 link commands it and passes its status on to the Batrium: for a Batrium whose
           "remote charger running" relay only closes once a charger reports a current. Battery → Status and Charger show
           what it does.</p>
         <div id="t2-chg"></div>
         <div class="saverow"><span class="note" id="t2-chg-msg"></span><button class="btn primary" id="t2-chg-save" disabled>Save on the T2 link</button></div>
-        <div class="set"><label>Test: tell the Batrium a charger runs<small>with no charger connected: the made-up charger status
+        <div class="set" id="chgtest-row"><label>Test: tell the Batrium a charger runs<small>with no charger connected: the made-up charger status
           (voltage and current above) on CAN A for 30 s. Does the Batrium close its "remote charger running" relay? It only does so when
           charging is allowed. Works with the charger on either bus, also with the Batrium in its Elcon profile. Watch the contactor and
           the line below. Stops when a charger is heard.</small></label>
           <div class="ctl"><button class="btn" id="btn-chgtest">Test 30 s</button></div></div>
         <p class="note" id="chgtest-msg"></p>
+        </div>
+
+        <div class="sub" id="sub-lock" hidden>
+        <h3>LOCK</h3>
+        <div class="set" id="lock-row"><label>Lock the hardware settings<small id="lock-sub"></small></label>
+          <div class="ctl"><button class="btn" id="btn-lock">Lock&hellip;</button></div></div>
+        <p class="note">Locked: the CAN bit rates and the Batrium base address, the charger settings and the charger test,
+          the sleep settings, the Bluetooth PIN and the boat name. They can then only be changed with the T2 link connected
+          to a computer over USB: the flasher page (&ldquo;Settings lock&rdquo;) unlocks it. This app can lock, never unlock.</p>
+        </div>
       </div>
 
       <!-- ---------------- updates, kiosk, about -->
@@ -215,8 +257,6 @@
         <p class="note" id="kiosk-note"></p>
       </div>
 
-      <h3>ABOUT</h3>
-      <p class="note" id="about"></p>
     </div>
   </section>
 

@@ -20,6 +20,7 @@ static bool                   s_active;
 static uint16_t               s_conn;
 static uint32_t               s_size, s_next;
 static int64_t                s_t0;
+static int64_t                s_t_last;          /* last part received, us */
 
 static uint8_t fail(char *why, size_t n, const char *text)
 {
@@ -91,6 +92,14 @@ static void floor_update(void)
 }
 
 bool ota_active(void) { return s_active; }
+
+void ota_expire(uint32_t idle_ms)
+{
+    if (s_active && esp_timer_get_time() - s_t_last > (int64_t)idle_ms * 1000) {
+        ESP_LOGW(TAG, "no update data for %lu s", (unsigned long)(idle_ms / 1000));
+        ota_abort();
+    }
+}
 bool ota_owned_by(uint16_t conn) { return s_active && s_conn == conn; }
 
 uint8_t ota_begin(uint16_t conn, uint32_t size, char *why, size_t n)
@@ -110,6 +119,7 @@ uint8_t ota_begin(uint16_t conn, uint32_t size, char *why, size_t n)
     s_size = size;
     s_next = 0;
     s_t0 = esp_timer_get_time();
+    s_t_last = s_t0;
     ESP_LOGI(TAG, "update started: %lu bytes into %s", (unsigned long)size, s_part->label);
     return GP_OK;
 }
@@ -127,6 +137,7 @@ uint8_t ota_data(uint16_t conn, uint32_t offset, const uint8_t *data, uint16_t l
     esp_err_t e = esp_ota_write(s_h, data, len);
     if (e != ESP_OK) { ota_abort(); return fail(why, n, esp_err_to_name(e)); }
     s_next += len;
+    s_t_last = esp_timer_get_time();
     return GP_OK;
 }
 

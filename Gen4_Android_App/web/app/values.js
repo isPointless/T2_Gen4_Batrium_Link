@@ -62,12 +62,50 @@ function chgValue(k) {
     case 'soc':  return batValue('soc');
     case 'maxa': return T(on && (b.chgFlags & CHG_FLAG.COMMAND), () => b.chgMaxA.toFixed(1));
     case 'maxv': return T(on && (b.chgFlags & CHG_FLAG.COMMAND), () => b.chgMaxV.toFixed(1));
+    case 'to98': case 'at98': case 'full': return chgEst(k);
     case 'v12': return { text: vicOn(b) && Number.isFinite(b.vicV) ? b.vicV.toFixed(2) : '--', fresh: vicOn(b) };
     case 'a12': return { text: vicOn(b) && Number.isFinite(b.vicA) ? b.vicA.toFixed(1) : '--', fresh: vicOn(b) };
     case 's12': return { text: vicOn(b) ? (VIC_STATE[b.vicState] || String(b.vicState)) + (b.vicError ? ' \u26A0 ' + b.vicError : '') : '--', fresh: vicOn(b) };
     default:     return { text: '--', fresh: false };
     }
 }
+
+/* ---- charging estimates (the charger card): time to 98 % from the Batrium's state of
+ * charge, the battery's capacity and the charging current (the battery's shunt, else the
+ * charger's output), averaged over about a minute. To 98 %, not 100 %: at the top the
+ * Batrium balances the cells (bypass), which takes minutes to hours depending on how far
+ * apart they are; that can't be predicted. The Victron (12 V) has no estimate: its
+ * battery's state of charge isn't known. */
+const chgAvg = { a: null, t: 0 };
+const fmtDur = (min) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')} h`);
+function chgEst(k) {
+    const b = link && link.bms, on = chargerOn(b) && linkState === 'up';
+    const T = (ok, f) => ({ text: ok ? f() : '--', fresh: !!ok });
+    if (!on || !b.present) return T(false);
+    if (k === 'full') return T((b.have2 & 0x10) && b.minToFull > 0 && b.minToFull < 0xFFFF, () => fmtDur(b.minToFull));
+    const now = Date.now();
+    const a = b.have & 0x10 ? b.current : b.chgA;                /* + = into the battery */
+    if (Number.isFinite(a)) {
+        const dt = chgAvg.t ? (now - chgAvg.t) / 1000 : 0;
+        chgAvg.a = chgAvg.a === null || dt > 10 ? a : chgAvg.a + Math.min(1, dt / 60) * (a - chgAvg.a);
+        chgAvg.t = now;
+    }
+    if (!(b.have & 0x20)) return T(false);                       /* no state of charge */
+    if (b.soc >= 98) return T(true, () => (k === 'to98' ? 'reached' : '\u2713'));
+    const cap = b.have2 & 0x80 ? (b.nominalAh > 0 ? b.nominalAh : b.soc > 5 ? b.remainingAh / (b.soc / 100) : 0) : 0;
+    if (!(cap > 0) || !(chgAvg.a > 0.5)) return T(false);        /* capacity unknown, or (nearly) not charging */
+    const min = Math.round((98 - b.soc) / 100 * cap / chgAvg.a * 60);
+    if (min > 48 * 60) return T(false);
+    if (k === 'to98') return T(true, () => fmtDur(min));
+    const d = new Date(now + min * 60000);
+    return T(true, () => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
+}
+const CHG_EST_INFO = 'Time to 98 %: from the battery\u2019s state of charge and capacity (Batrium) and the charging current now ' +
+    '(the battery\u2019s shunt, averaged over a minute). Near the top the charger lowers its current, so the last part can take ' +
+    'a little longer.\n\nWhy not 100 %: at the top the Batrium balances the cells (bypass): it charges the lower cells while ' +
+    'the higher ones wait. How long that takes depends on how far apart the cells are, from minutes to hours, and can\u2019t ' +
+    'be predicted.\n\nFull (Batrium estimate): the Batrium\u2019s own figure, when it sends one.\n\nThe 12 V charger (Victron) ' +
+    'has no estimate: its battery\u2019s state of charge isn\u2019t known.';
 
 /* ---- efficiency: power from the battery's shunt (Batrium) when there is one, else the
  * thrusters' battery power; speed from the GPS. Energy per distance is smoothed (about a
@@ -131,5 +169,7 @@ function visibleCards() {
     const chg = cfg.cards.some((c) => c.type === 'charger' && c.show !== false) && cs !== 'off' && cs !== 'nolink';
     const nodesOff = nodeCards().every((c) => !['on', 'warn', 'fault', 'starting'].includes(nodeState(c.id)));
     return cfg.cards.map((c) => (c.type === 'charger' ? chg && c.show !== false
-        : c.type === 'battery' || c.type === 'efficiency' ? c.show !== false : !(chg && nodesOff)));
+        : c.type === 'battery' ? c.show !== false
+        : c.type === 'efficiency' ? c.show !== false && !(chg && !c.charging)      /* hidden while charging, unless set */
+        : !(chg && nodesOff)));
 }

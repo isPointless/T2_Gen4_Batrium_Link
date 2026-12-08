@@ -54,6 +54,7 @@ enum {
     GP_EVENT     = 0x09,     /* event: online, offline, ...                 */
     GP_RESULT    = 0x0A,     /* end of the answer to a request              */
     GP_BMS       = 0x0B,     /* event / reply: battery (Batrium) state        */
+    GP_LAYOUT    = 0x0C,     /* reply: part of the stored display layout (since 1.3.6) */
 };
 
 /* client -> device: [type, request id, payload] */
@@ -82,7 +83,17 @@ enum {
     GP_REQ_OTA_ABORT   = 0x96,   /* give up the update */
     GP_REQ_CHG_TEST    = 0x97,   /* u32 s (0 = stop, at most 60): send the made-up charger status
                                     to the Batrium (CAN A) now, whatever its flags say: does it react? */
+    /* since 1.3.6 */
+    GP_REQ_LAYOUT_GET  = 0x98,   /* -> LAYOUT x n (none when nothing is stored): the display layout */
+    GP_REQ_LAYOUT_PUT  = 0x99,   /* u16 total, u16 offset, u16 n, n bytes: store it (parts in order;
+                                    total 0 = delete). EVENT LAYOUT to every client when stored */
+    GP_REQ_NAME        = 0x9A,   /* str boat name (0..GP_NAME_MAX, letters, digits, space - _; empty =
+                                    the default): advertised as "Gen4Link_<name>" from now on */
 };
+#define GP_LAYOUT_MAX    3072    /* bytes of the stored display layout (text, JSON); the app's
+                                    largest possible one is about 2.7 KB */
+#define GP_LAYOUT_CHUNK  900     /* bytes per LAYOUT / LAYOUT_PUT */
+#define GP_NAME_MAX      20
 #define GP_OTA_CHUNK_MAX 960     /* bytes per OTA_DATA (fits GP_MAX_MSG with room) */
 
 /* RESULT status */
@@ -127,6 +138,8 @@ enum {
     GP_SET_SPOOF_V,        /* that status's voltage, 0.1 V; 0 = the shunt's voltage */
     GP_SET_SPOOF_A,        /* its current, 0.1 A */
     GP_SET_CHG_ON,         /* charge flag values meaning "charging on", bit n = value n (default 5: 0 and 2) */
+    GP_SET_BLE_LOCK,       /* 34 (since 1.3.6): 1 = hardware settings locked (CAN, Batrium address, charger,
+                              sleep, PIN, boat name). A client can set 1; 0 only over USB (console, web flasher) */
     GP_SET_COUNT_          /* last + 1 */
 };
 
@@ -144,7 +157,7 @@ enum { GP_S_OK = 0, GP_S_NA, GP_S_TIMEOUT, GP_S_ABORT, GP_S_ERROR };
 enum { GP_ID_UNKNOWN = 0, GP_ID_BUSY, GP_ID_GEN4, GP_ID_OTHER, GP_ID_NO_ANSWER };
 
 /* EVENT kinds */
-enum { GP_EV_ONLINE = 1, GP_EV_OFFLINE, GP_EV_READY, GP_EV_SLEEP, GP_EV_CONFIG };
+enum { GP_EV_ONLINE = 1, GP_EV_OFFLINE, GP_EV_READY, GP_EV_SLEEP, GP_EV_CONFIG, GP_EV_LAYOUT };
 
 /* GP_REQ_SUBSCRIBE mask (all on after connecting) */
 #define GP_SUB_SAMPLES 0x01u   /* SAMPLES          */
@@ -256,6 +269,9 @@ typedef struct {
         struct { uint8_t req_id, status; char text[GP_STR_MAX]; } result;
         /* GP_REQ_OTA_DATA; data points into the decoded buffer (valid while it is) */
         struct { uint8_t req_id; uint32_t offset; uint16_t n; const uint8_t *data; } ota;
+        /* GP_LAYOUT, GP_REQ_LAYOUT_PUT (req_id unused in LAYOUT); data as in ota */
+        struct { uint8_t req_id; uint16_t total, offset, n; const uint8_t *data; } layout;
+        struct { uint8_t req_id; char name[GP_STR_MAX]; } name;     /* GP_REQ_NAME */
         /* requests (type >= 0x80); fields used per type:
          *   node: SELECTION, NODE_ADD/DEL, SIG_SET/DEL/CLEAR, MON_RESET, FAULTS, RESYNC
          *   sig: SIG_SET/DEL;  setting: SET;  mask: SUBSCRIBE

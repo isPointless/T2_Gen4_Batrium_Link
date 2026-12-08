@@ -178,6 +178,18 @@ size_t gp_encode(const gp_msg_t *m, uint8_t *buf, size_t cap)
     case GP_RESULT:
         gp_w_u8(&w, m->u.result.req_id); gp_w_u8(&w, m->u.result.status); gp_w_str(&w, m->u.result.text);
         break;
+    case GP_LAYOUT: case GP_REQ_LAYOUT_PUT:
+        if (m->u.layout.n > GP_LAYOUT_CHUNK || (m->u.layout.n && !m->u.layout.data)) return 0;
+        if (m->type == GP_REQ_LAYOUT_PUT) gp_w_u8(&w, m->u.layout.req_id);
+        gp_w_u16(&w, m->u.layout.total); gp_w_u16(&w, m->u.layout.offset); gp_w_u16(&w, m->u.layout.n);
+        for (uint16_t i = 0; i < m->u.layout.n; i++) gp_w_u8(&w, m->u.layout.data[i]);
+        break;
+    case GP_REQ_LAYOUT_GET:
+        gp_w_u8(&w, m->u.req.req_id);
+        break;
+    case GP_REQ_NAME:
+        gp_w_u8(&w, m->u.name.req_id); gp_w_str(&w, m->u.name.name);
+        break;
 
     case GP_REQ_INFO: case GP_REQ_CATALOG: case GP_REQ_NODES: case GP_REQ_SETTINGS:
         gp_w_u8(&w, m->u.req.req_id);
@@ -337,6 +349,19 @@ bool gp_decode(const uint8_t *msg, size_t len, gp_msg_t *m)
         break;
     case GP_RESULT:
         m->u.result.req_id = r_u8(&r); m->u.result.status = r_u8(&r); r_str(&r, m->u.result.text);
+        break;
+    case GP_LAYOUT: case GP_REQ_LAYOUT_PUT:
+        if (m->type == GP_REQ_LAYOUT_PUT) m->u.layout.req_id = r_u8(&r);
+        m->u.layout.total = r_u16(&r); m->u.layout.offset = r_u16(&r); m->u.layout.n = r_u16(&r);
+        if (m->u.layout.n > GP_LAYOUT_CHUNK || !r_more(&r, m->u.layout.n)) return false;
+        m->u.layout.data = r.p + r.off;
+        r.off += m->u.layout.n;
+        break;
+    case GP_REQ_LAYOUT_GET:
+        m->u.req.req_id = r_u8(&r);
+        break;
+    case GP_REQ_NAME:
+        m->u.name.req_id = r_u8(&r); r_str(&r, m->u.name.name);
         break;
 
     case GP_REQ_INFO: case GP_REQ_CATALOG: case GP_REQ_NODES: case GP_REQ_SETTINGS:

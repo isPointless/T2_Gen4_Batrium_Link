@@ -67,13 +67,16 @@ const BF = {
 const CF = {
     a:    { label: 'Charging current', unit: 'A' },
     p:    { label: 'Charging power', unit: 'P' },
-    soc:  { label: 'Battery charge', unit: '%' },
+    soc:  { label: 'Battery charge (Batrium)', unit: '%' },
     v:    { label: 'Output voltage', unit: 'V' },
     maxa: { label: 'BMS allows', unit: 'A' },
     maxv: { label: 'BMS max. voltage', unit: 'V' },
-    v12:  { label: '12 V charger', unit: 'V' },
-    a12:  { label: '12 V charger', unit: 'A' },
-    s12:  { label: '12 V charger', unit: '' },
+    to98: { label: 'Time to 98 %', unit: '' },
+    at98: { label: '98 % at', unit: '' },
+    full: { label: 'Full (Batrium estimate)', unit: '' },
+    v12:  { label: 'Victron 12 V voltage', unit: 'V' },
+    a12:  { label: 'Victron 12 V current', unit: 'A' },
+    s12:  { label: 'Victron 12 V status', unit: '' },
 };
 /* Victron charge states (Instant Readout) */
 const VIC_STATE = { 0: 'off', 1: 'low power', 2: 'fault', 3: 'bulk', 4: 'absorption', 5: 'float', 6: 'storage', 7: 'equalize',
@@ -103,12 +106,12 @@ const DEFAULT_CARDS = () => [
       fields: [{ k: 'rpm', big: 1, ms: 200 }, { k: 'power', big: 1, ms: 200 }, { k: 'sog', big: 1 },
                { k: 'trq_act', big: 0, ms: 200 }, { k: 't_hs', big: 0, ms: 2000 }, { k: 't_motor', big: 0, ms: 2000 }] },
     /* only while the charger is on; then in place of the thrusters if they are off */
-    { type: 'charger', name: 'CHARGER', size: 2, mark: 'stuurstand', show: true,
-      fields: [{ k: 'a', big: 1 }, { k: 'p', big: 1 }, { k: 'soc', big: 1 }, { k: 'v', big: 0 }, { k: 'maxa', big: 0 },
-               { k: 's12', big: 0 }, { k: 'v12', big: 0 }, { k: 'a12', big: 0 }] },
+    { type: 'charger', name: 'CHARGER', size: 3, mark: 'stuurstand', show: true, est: 1,
+      fields: [{ k: 'a', big: 1 }, { k: 'p', big: 1 }, { k: 'soc', big: 1 }, { k: 'to98', big: 1 }, { k: 'at98', big: 0 },
+               { k: 'v', big: 0 }, { k: 'maxa', big: 0 }, { k: 's12', big: 0 }, { k: 'v12', big: 0 }, { k: 'a12', big: 0 }] },
     { type: 'battery', name: 'BATTERY', size: 2, mark: 'accus', show: true,
       fields: [{ k: 'soc', big: 1 }, { k: 'power', big: 1 }, { k: 'out', big: 1 }, { k: 'v', big: 0 }, { k: 'tmax', big: 0 }] },
-    { type: 'efficiency', name: 'EFFICIENCY', size: 1, mark: '', show: true,
+    { type: 'efficiency', name: 'EFFICIENCY', size: 1, mark: '', show: true, charging: false,
       fields: [{ k: 'whkm', big: 1 }, { k: 'range', big: 1 }, { k: 'tte', big: 1 }, { k: 'pow', big: 0 }, { k: 'left', big: 0 }] },
 ];
 const DEFAULTS = { boatName: 'GEN4 BOAT', pwr: 'kW', spd: 'kmh', gps: true, brightness: -1, t2addr: '', t2name: '', advanced: false,
@@ -116,6 +119,16 @@ const DEFAULTS = { boatName: 'GEN4 BOAT', pwr: 'kW', spd: 'kmh', gps: true, brig
     cardFit: 'fit',             /* more cards than fit: 'fit' (smaller) or 'scroll' */
     sleepMin: 3,                /* screen sleep after this many minutes without touch and without boat activity; 0 = never */
     layers: { names: true, roads: true, bridges: true, buildings: true, landuse: true } };
+
+/* 1.3.6: the charger card gets the charging estimates and the large size (once; marker est).
+ * Used for the cards kept here and for a layout from the T2 link (cleanLayout). */
+function migrateChargerCard(x) {
+    if (x.type !== 'charger' || x.est) return;
+    x.est = 1;
+    x.size = 3;
+    const at = Math.max(0, x.fields.findIndex((f) => f.k === 'soc') + 1);
+    for (const [k, big] of [['at98', 0], ['to98', 1]]) if (!x.fields.some((f) => f.k === k)) x.fields.splice(at, 0, { k, big });
+}
 
 const cfg = (() => {
     const s = stored('gen4boat', {});
@@ -139,6 +152,7 @@ const cfg = (() => {
         c.cards.splice(k < 0 ? c.cards.length : k, 0, DEFAULT_CARDS().find((x) => x.type === 'charger'));
     }
     for (const x of c.cards) for (const f of x.fields) if (f.ms && f.ms < 200) f.ms = 200;   /* 1.3.0 offered 100 ms */
+    for (const x of c.cards) migrateChargerCard(x);
     return c;
 })();
 const saveCfg = () => localStorage.setItem('gen4boat', JSON.stringify(cfg));
@@ -158,15 +172,22 @@ let sigOf = new Map();           /* signal key -> catalog index */
 const seen = new Map();          /* "node:key" -> local time of the last good sample */
 let webTransport = null;         /* website: the chosen device */
 
-/** { v, fresh } of a controller's signal, or null. */
+/* older than this (or the controller offline, or its last read failed): '--', not the
+ * last value. Longer than the slowest rate a card field can have (5 s, RATES) */
+const GONE_MS = 12000;
+
+/** { v, fresh } of a controller's signal, or null (shown as '--'). */
 function val(id, key) {
     if (!link || linkState !== 'up') return null;          /* no link: '--', not the last values */
+    const n = link.nodes.get(id);
+    if (!n || !n.online) return null;                      /* controller offline: the same */
     const vals = link.values.get(id), sig = sigOf.get(key);
     if (!vals || sig === undefined) return null;
     const e = vals.get(sig);
-    if (!e || e.value === null || e.value === undefined) return null;
-    const fresh = linkState === 'up' && e.ok && Date.now() - (seen.get(id + ':' + key) || 0) < STALE_MS;
-    return { v: e.value, fresh };
+    if (!e || !e.ok || e.value === null || e.value === undefined) return null;
+    const age = Date.now() - (seen.get(id + ':' + key) || 0);
+    if (age >= GONE_MS) return null;
+    return { v: e.value, fresh: age < STALE_MS };
 }
 function power(id) {
     const v = val(id, 'vbat'), i = val(id, 'ibat');
@@ -189,6 +210,7 @@ function nodeState(id) {
     const n = link.nodes.get(id);
     if (!n || (!n.alive && !n.online)) return 'off';
     if (n.idState === 3) return 'other';
+    if (!n.online) return 'starting';                    /* heard, but not identified / polled yet */
     const f = link.faults.get(n.id) || [];
     if (f.length) return Math.max(...f.map((x) => faultInfo(x).level)) >= 3 ? 'fault' : 'warn';
     return n.online ? 'on' : 'off';
@@ -216,7 +238,7 @@ function chargerState() {
     return b.chgStatus & CHG_FAULTS ? 'warn' : 'on';
 }
 
-const CHIP = { nolink: 'NO LINK', starting: 'STARTING', off: 'OFF', other: 'NOT GEN4', on: 'ON', warn: 'WARNING', fault: 'FAULT' };
+const CHIP = { nolink: 'NO LINK', starting: 'STARTING UP\u2026', off: 'OFF', other: 'NOT GEN4', on: 'ON', warn: 'WARNING', fault: 'FAULT' };
 
 /* ---------------------------------------------------------------- GPS: speed over ground
  * Android: the native Gps object (the tablet's GPS receiver, 1 Hz). Browser: geolocation. */

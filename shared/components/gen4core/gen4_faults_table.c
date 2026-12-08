@@ -409,7 +409,7 @@ const gen4_fault_info_t gen4_fault_table[] = {
       "Check encoder wiring and speed measurement signal" },
     { 0x4DC3, 3, 1, "F37003",
       "Power Supply (keyswitch) Critical",
-      "Battery voltage has dropped below critical level",
+      "Battery voltage has dropped below critical level. Also set when the controller is keyed off: its supply drops as it shuts down.",
       "Check controller voltage supply" },
     { 0x4E81, 3, 7, "F30101",
       "RPDO Timeout (severe)",

@@ -29,7 +29,8 @@
  * controllers may still be starting. During the hold the bus is only listened to:
  * nodes are heard, but nothing is identified, probed, polled or read automatically.
  * Requests submitted directly (console reads) still run. GEN4_EVT_READY marks
- * the end of the hold.
+ * the end of the hold. The same wait applies to one controller after its boot-up
+ * message (its key switched on while the bus runs): node_boot_ms, then it is identified.
  *
  * Own SDO server (auto_server, default on): after identifying a configured node, its
  * SDO servers 2..4 (0x1201..0x1203, readable without login) are read through the
@@ -95,7 +96,7 @@ typedef enum {
     GEN4_ID_BUSY,            /* being identified                 */
     GEN4_ID_GEN4,            /* vendor 0x1E, product 0x07xxxxxx   */
     GEN4_ID_OTHER,           /* answered, but not a Gen4          */
-    GEN4_ID_NO_ANSWER,       /* no SDO answer (retried, see above) */
+    GEN4_ID_NO_ANSWER,       /* no identity read: no answer, or aborts while it starts (retried) */
 } gen4_id_state_t;
 
 typedef struct {
@@ -104,6 +105,7 @@ typedef struct {
     uint8_t  nmt;            /* state from the last heartbeat, 0xFF = none */
     uint8_t  id_state;       /* gen4_id_state_t                  */
     uint8_t  id_fails;
+    bool     boot_again;     /* a boot-up came while it was being identified: once more after */
     uint32_t t_first, t_last, t_heartbeat;
     uint32_t t_id_next;
     uint32_t vendor, product, revision;
@@ -197,6 +199,7 @@ typedef struct gen4_bus {
     volatile uint32_t alive_ms;
     volatile uint32_t probe_ms;        /* 0 = don't probe absent nodes */
     volatile uint8_t  ident_tries;
+    volatile uint32_t node_boot_ms;    /* after a node's boot-up: wait this long before identifying it */
     volatile bool     fault_list_auto; /* read 0x5300 when a node comes online */
     volatile uint8_t  use_pdo;         /* 1: read TPDO set-ups, take values from PDOs that arrive (pdo.h) */
     volatile uint8_t  max_fails;       /* -> every node's monitor */

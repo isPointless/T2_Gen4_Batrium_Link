@@ -33,7 +33,7 @@ export const UUID = {
 
 export const MSG = {
     INFO: 0x01, SIGNAL: 0x02, NODE: 0x03, SELECTION: 0x04, SETTINGS: 0x05,
-    SAMPLES: 0x06, FAULTS: 0x07, EMCY: 0x08, EVENT: 0x09, RESULT: 0x0A, BMS: 0x0B,
+    SAMPLES: 0x06, FAULTS: 0x07, EMCY: 0x08, EVENT: 0x09, RESULT: 0x0A, BMS: 0x0B, LAYOUT: 0x0C,
 };
 
 export const REQ = {
@@ -42,8 +42,10 @@ export const REQ = {
     SET: 0x8B, MON_RESET: 0x8C, FAULTS: 0x8D, RESYNC: 0x8E, SUBSCRIBE: 0x8F,
     BMS: 0x90, VIEW: 0x91, VIEW_END: 0x92,
     OTA_BEGIN: 0x93, OTA_DATA: 0x94, OTA_END: 0x95, OTA_ABORT: 0x96, CHG_TEST: 0x97,
+    LAYOUT_GET: 0x98, LAYOUT_PUT: 0x99, NAME: 0x9A,
 };
 export const OTA_CHUNK_MAX = 960;
+export const LAYOUT_MAX = 3072, LAYOUT_CHUNK = 900, NAME_MAX = 20;
 
 export const STATUS = {
     OK: 0, BAD_REQUEST: 1, NODE: 2, SIGNAL: 3, FULL: 4, RANGE: 5, BUSY: 6, STORAGE: 7,
@@ -59,7 +61,7 @@ export const SETTING = {
     quiet: 14, bmswake: 15, chgcheck: 16, pdo: 17, chglisten: 18, sleepconn: 19, blepin: 20,
     vickey0: 21, vickey1: 22, vickey2: 23, vickey3: 24,
     /* charger control (since 1.3.4) */
-    chgbus: 25, chgv: 26, chga: 27, chglowa: 28, chglowmv: 29, spoof: 30, spoofv: 31, spoofa: 32, chgon: 33,
+    chgbus: 25, chgv: 26, chga: 27, chglowa: 28, chglowmv: 29, spoof: 30, spoofv: 31, spoofa: 32, chgon: 33, blelock: 34,
 };
 const SETTING_NAME = Object.fromEntries(Object.entries(SETTING).map(([k, v]) => [v, k]));
 
@@ -67,7 +69,7 @@ export const SAMPLE = { OK: 0, NA: 1, TIMEOUT: 2, ABORT: 3, ERROR: 4, SUSPENDED:
 const SAMPLE_TEXT = ['ok', 'n/a', 'timeout', 'abort', 'error'];
 export const NODE_FLAG = { SEEN: 1, ALIVE: 2, CONFIGURED: 4, ONLINE: 8 };
 export const ID_STATE = ['unknown', 'identifying', 'Gen4', 'other', 'no answer'];
-export const EVENT = { ONLINE: 1, OFFLINE: 2, READY: 3, SLEEP: 4, CONFIG: 5 };
+export const EVENT = { ONLINE: 1, OFFLINE: 2, READY: 3, SLEEP: 4, CONFIG: 5, LAYOUT: 6 };
 export const SUB = { SAMPLES: 1, FAULTS: 2, STATE: 4, BMS: 8, ALL: 15 };
 export const BMS_FLAG = { PRESENT: 1, BASE_AUTO: 2 };
 /* charger block of BMS: chgFlags, chgStatus bits (as the TC charger sends them) */
@@ -201,8 +203,14 @@ export function encode(m) {
         w.u8(m.kind); w.u8(m.node); break;
     case MSG.RESULT:
         w.u8(m.reqId); w.u8(m.status); w.str(m.text); break;
-    case REQ.INFO: case REQ.CATALOG: case REQ.NODES: case REQ.SETTINGS:
+    case MSG.LAYOUT: case REQ.LAYOUT_PUT:
+        if (m.data.length > LAYOUT_CHUNK) throw new Error('layout part too large');
+        if (m.type === REQ.LAYOUT_PUT) w.u8(m.reqId);
+        w.u16(m.total); w.u16(m.offset); w.u16(m.data.length); for (const x of m.data) w.u8(x); break;
+    case REQ.INFO: case REQ.CATALOG: case REQ.NODES: case REQ.SETTINGS: case REQ.LAYOUT_GET:
         w.u8(m.reqId); break;
+    case REQ.NAME:
+        w.u8(m.reqId); w.str(m.name); break;
     case REQ.SELECTION: case REQ.NODE_ADD: case REQ.NODE_DEL: case REQ.SIG_CLEAR:
     case REQ.MON_RESET: case REQ.FAULTS:
         w.u8(m.reqId); w.u8(m.node); break;
@@ -323,8 +331,19 @@ export function decode(bytes) {
         return { type, kind: r.u8(), node: r.u8() };
     case MSG.RESULT:
         return { type, reqId: r.u8(), status: r.u8(), text: r.str() };
-    case REQ.INFO: case REQ.CATALOG: case REQ.NODES: case REQ.SETTINGS:
+    case MSG.LAYOUT: case REQ.LAYOUT_PUT: {
+        const m = { type };
+        if (type === REQ.LAYOUT_PUT) m.reqId = r.u8();
+        m.total = r.u16(); m.offset = r.u16();
+        const n = r.u16();
+        if (n > LAYOUT_CHUNK) throw new Error('layout part too large');
+        r.need(n); m.data = r.b.slice(r.o, r.o + n); r.o += n;
+        return m;
+    }
+    case REQ.INFO: case REQ.CATALOG: case REQ.NODES: case REQ.SETTINGS: case REQ.LAYOUT_GET:
         return { type, reqId: r.u8() };
+    case REQ.NAME:
+        return { type, reqId: r.u8(), name: r.str() };
     case REQ.SELECTION: case REQ.NODE_ADD: case REQ.NODE_DEL: case REQ.SIG_CLEAR:
     case REQ.MON_RESET: case REQ.FAULTS:
         return { type, reqId: r.u8(), node: r.u8() };
@@ -604,7 +623,17 @@ export class Gen4Link {
     refreshInfo()      { return this.request({ type: REQ.INFO }); }
     refreshCatalog()   { this.catalog = []; return this.request({ type: REQ.CATALOG }); }
     refreshSettings()  { return this.request({ type: REQ.SETTINGS }); }
-    refreshNodes()     { return this.request({ type: REQ.NODES }); }
+    /* the device lists the nodes it has heard or has configured: one it no longer lists
+     * (removed, and not heard) is dropped here too, or it would stay "configured" */
+    async refreshNodes() {
+        const listed = new Set();
+        this.nodesListed = listed;
+        try {
+            const r = await this.request({ type: REQ.NODES });
+            for (const id of [...this.nodes.keys()]) if (!listed.has(id)) this.nodes.delete(id);
+            return r;
+        } finally { if (this.nodesListed === listed) this.nodesListed = null; }
+    }
     refreshSelection(node = 0) {
         if (!node) this.selection = new Map();
         return this.request({ type: REQ.SELECTION, node });
@@ -646,6 +675,44 @@ export class Gen4Link {
             throw e;
         }
     }
+    /** The display layout stored on the device (text, JSON), or null: none stored, or a
+     *  device without layouts (before 1.3.6). */
+    async getLayout() {
+        const parts = [];
+        this.layoutParts = parts;
+        try {
+            await this.request({ type: REQ.LAYOUT_GET });
+        } catch (e) {
+            if (e instanceof Gen4Error && e.status === STATUS.BAD_REQUEST) return null;   /* older device */
+            throw e;
+        } finally { if (this.layoutParts === parts) this.layoutParts = null; }
+        if (!parts.length) return null;
+        const total = parts[0].total;
+        if (total > LAYOUT_MAX) throw new Error('layout too large');
+        const buf = new Uint8Array(total);
+        let got = 0;
+        for (const p of parts) {
+            if (p.total !== total || p.offset + p.data.length > total) throw new Error('layout: parts don\u2019t fit');
+            buf.set(p.data, p.offset); got += p.data.length;
+        }
+        if (got !== total) throw new Error('layout incomplete');
+        return utf8Decode(buf);
+    }
+    /** Store the display layout on the device (text; '' deletes it). Every client gets
+     *  EVENT LAYOUT ('layout'). */
+    async putLayout(text) {
+        const b = utf8Encode(text || '');
+        if (b.length > LAYOUT_MAX) throw new Gen4Error(STATUS.RANGE, 'layout too large');
+        if (!b.length) return this.request({ type: REQ.LAYOUT_PUT, total: 0, offset: 0, data: new Uint8Array(0) });
+        let r;
+        for (let off = 0; off < b.length; off += LAYOUT_CHUNK)
+            r = await this.request({ type: REQ.LAYOUT_PUT, total: b.length, offset: off, data: b.subarray(off, Math.min(b.length, off + LAYOUT_CHUNK)) });
+        return r;
+    }
+    /** The boat name: the device advertises as "Gen4Link_<name>" from now on ('' = its
+     *  default name). Up to 20 of A-Z a-z 0-9 space - _. */
+    setName(name) { return this.request({ type: REQ.NAME, name: name || '' }); }
+
     /** set('timeout', 50) or set(2, 50). 'can' restarts the device (status OK_RESTARTING). */
     async set(name, value) {
         const id = typeof name === 'number' ? name : SETTING[name];
@@ -694,6 +761,7 @@ export class Gen4Link {
         case MSG.NODE: {
             const n = this.nodeEntry(m);
             this.nodes.set(n.id, n);
+            if (this.nodesListed) this.nodesListed.add(n.id);
             this.emit('node', n);
             return;
         }
@@ -739,8 +807,12 @@ export class Gen4Link {
         case MSG.EMCY:
             this.emit('emcy', { ...m, kindText: EMCY_KIND[m.kind] || '?' });
             return;
+        case MSG.LAYOUT:
+            if (this.layoutParts) this.layoutParts.push(m);
+            return;
         case MSG.EVENT:
             this.emit('event', m);
+            if (m.kind === EVENT.LAYOUT) this.emit('layout');
             if (m.kind === EVENT.ONLINE) this.emit('online', m.node);
             else if (m.kind === EVENT.OFFLINE) this.emit('offline', m.node);
             else if (m.kind === EVENT.READY) { if (this.info) this.info.holding = false; this.emit('ready'); }

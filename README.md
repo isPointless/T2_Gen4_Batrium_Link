@@ -28,7 +28,7 @@ A second screen shows an **offline map** of the water with your boat on it, its 
 speed, next to the most important figures (swipe left or right on the boat screen).
 
 There is also a **website version** of the display, to look at the boat from a laptop or
-phone. It only shows data; settings are changed in the app.
+phone. It only shows data, laid out as set in the app; settings are changed in the app.
 
 ## What you need
 
@@ -89,6 +89,11 @@ different speeds: [FUNCTION_GUIDE.md](FUNCTION_GUIDE.md).
 > once. Change it in the app: Settings → Basic → *Change Bluetooth PIN*; the T2 link then
 > forgets every device paired before, so each has to pair again with the new PIN.
 
+**Once the boat is set up:** lock the hardware settings in the app (Settings → Advanced →
+Lock). The CAN bit rates, the charger and sleep settings, the Bluetooth PIN and the boat name can
+then no longer be changed over Bluetooth, not even by someone who knows the PIN. Only USB
+unlocks them: "Settings lock" on the flasher page, with the T2 link on a computer.
+
 ## Step 4: set it up for your boat
 
 Open the settings (⚙ at the top right). There are four tabs:
@@ -96,16 +101,49 @@ Open the settings (⚙ at the top right). There are four tabs:
 | Tab | What you set there |
 |---|---|
 | **Display** | your boat's name; your own boat drawing if you like (an SVG file: [how to make one](docs/BOAT_DRAWING.md)); which thrusters you have (up to 3, each with its node ID); what each card shows |
-| **Basic** | units (kW or W, km/h or knots); screen brightness; how the T2 link sleeps; the Bluetooth PIN |
-| **Advanced** | CAN bit rates and other technical settings: only change these if you know you need to |
+| **Basic** | units (kW or W, km/h or knots); the screen; the T2 link: connection, the Bluetooth PIN and the boat name it shows up under in Bluetooth, sleep on or off, the charger check; About (versions, a QR code to this manual) |
+| **Advanced** | technical settings, in four parts: CAN &amp; controllers (bit rates, Batrium address, polling, thruster directions), Sleep (when, the charger check's listening time, the battery wake-up), Chargers (TC charger control and its test, the Victron 12 V key) and Lock: only change these if you know you need to |
 | **Updates & kiosk** | new versions of the app and the T2 link (from GitHub); the offline map (download over Wi-Fi, about 830 MB); kiosk mode, so the tablet only runs this app |
 
 - **Saving:** settings stored on the T2 link are only sent when you press **Save**. The
   app shows a ✓ once the T2 link has confirmed each one. On the Display tab, Save also
-  tells the T2 link which controllers to read.
+  tells the T2 link which controllers to read, and stores the cards on the T2 link: every
+  tablet, phone or website that connects to it shows the same. The app keeps a copy per
+  T2 link, so it also works between boats.
 - **Updates:** nothing is installed or flashed until you confirm.
 - **Time to set up:** after the T2 link is first powered up, it stays awake for 5 minutes,
   so you can connect and set things up even with the thrusters off.
+
+## Advanced: controller set-up through DVT (optional)
+
+The T2 link works with the controllers as delivered. Two optional changes make it lighter
+on the bus and let DVT work alongside it.
+
+**An SDO server of its own** for the T2 link, per controller (node ID `n`), in `0x1201`
+(SDO server 2):
+
+| Sub | Value | Node 1 | Node 2 |
+|---|---|---|---|
+| 1 (request, to the controller) | `0x680 + n` | `0x681` | `0x682` |
+| 2 (answer, from the controller) | `0x6A0 + n` | `0x6A1` | `0x6A2` |
+
+The T2 link finds and uses it by itself. DVT then keeps the default server (`0x600 + n` /
+`0x580 + n`) to itself.
+
+**Values in PDOs:** map the values you show to a transmit PDO. The T2 link reads which
+TPDOs are enabled and takes those values from them instead of polling them; any COB-ID
+works. The ones on the home screen:
+
+| Value | Register |
+|---|---|
+| speed | `0x606C` |
+| battery voltage / current | `0x5100` sub 1 / sub 2 |
+| torque | `0x4602` sub 12 |
+| demand % (the side bars) | `0x6074` |
+| heatsink / motor temperature | `0x5100` sub 4 / `0x4600` sub 3 |
+
+All registers the T2 link reads, with their scaling:
+[shared/components/gen4core/gen4_signals.c](shared/components/gen4core/gen4_signals.c).
 
 ## The website version
 

@@ -56,19 +56,105 @@ async function applyViews() {
     } finally { viewsBusy = false; }
 }
 
+/* ---------------------------------------------------------------- display layout
+ * The cards (and the boat name) are stored on the T2 link (since 1.3.6): every app and
+ * the website that connects shows the same. Only the app changes them (Display tab,
+ * Save). The app keeps a copy per T2 link, for when it isn't connected and for
+ * switching between boats. A T2 link without a layout gets the app's on connecting. */
+
+const LAYOUT_V = 1;
+const MARK_RE = /^[A-Za-z0-9_-]{0,40}$/;
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+function layoutText() { return JSON.stringify({ v: LAYOUT_V, boatName: cfg.boatName, cards: cfg.cards }); }
+/** a layout from the T2 link, checked and rebuilt from known fields only; null if unusable */
+function cleanLayout(o) {
+    if (!o || typeof o !== 'object' || o.v !== LAYOUT_V || !Array.isArray(o.cards) || !o.cards.length || o.cards.length > 12) return null;
+    const str = (s, max) => (typeof s === 'string' ? s.slice(0, max).trim() : '');
+    const cards = [], ids = new Set();
+    for (const c of o.cards) {
+        if (!c || typeof c !== 'object' || typeof c.type !== 'string' || !own(DEFS, c.type)) return null;
+        const defs = DEFS[c.type];
+        const x = { type: c.type, name: str(c.name, 24) || c.type.toUpperCase(), size: [1, 2, 3].includes(c.size) ? c.size : 2,
+            mark: typeof c.mark === 'string' && MARK_RE.test(c.mark) ? c.mark : '' };
+        if (c.type === 'node') {
+            if (!Number.isInteger(c.id) || c.id < 1 || c.id > 127 || ids.has(c.id)) return null;
+            ids.add(c.id);
+            Object.assign(x, { id: c.id, bars: !!c.bars, invert: !!c.invert });
+        } else {
+            if (cards.some((y) => y.type === c.type)) return null;          /* one battery, charger, efficiency card */
+            x.show = c.show !== false;
+        }
+        if (c.type === 'charger') { x.v12 = 1; if (c.est) x.est = 1; }
+        if (c.type === 'efficiency') x.charging = !!c.charging;
+        if (!Array.isArray(c.fields) || c.fields.length > 16) return null;
+        x.fields = [];
+        for (const f of c.fields) {
+            if (!f || typeof f.k !== 'string' || !own(defs, f.k) || x.fields.some((y) => y.k === f.k)) continue;
+            const y = { k: f.k, big: f.big ? 1 : 0 };
+            if (c.type === 'node' && NF[f.k].sigs.length) y.ms = RATES.includes(f.ms) ? f.ms : 1000;
+            x.fields.push(y);
+        }
+        migrateChargerCard(x);
+        cards.push(x);
+    }
+    if (ids.size > MAX_NODES) return null;
+    return { boatName: str(o.boatName, 40) || DEFAULTS.boatName, cards };
+}
+const layoutKey = () => 'layout:' + (IN_APP ? cfg.t2addr : cfg.t2name);
+/* this T2 link's copy of the layout, on this device */
+function cacheLayout() {
+    try { localStorage.setItem(layoutKey(), JSON.stringify({ boatName: cfg.boatName, cards: cfg.cards })); } catch (e) { /* full */ }
+}
+function applyLayout(o) {
+    cfg.cards = o.cards;
+    cfg.boatName = o.boatName;
+    saveCfg();
+    cacheLayout();
+    buildHome();
+    if (screen === 'settings' && tab === 'display') { draft = clone(cfg.cards); $('#set-name').value = cfg.boatName; renderCardList(); }
+}
+/** another T2 link chosen (app): its copy, if there is one */
+function useCachedLayout() {
+    const o = cleanLayout(Object.assign({ v: LAYOUT_V }, stored(layoutKey(), null)));
+    if (o) applyLayout(o);
+}
+let layoutBusy = false;
+async function syncLayout(l) {
+    if (layoutBusy) return;
+    layoutBusy = true;
+    try {
+        if (IN_APP && cfg.layoutPending) {                 /* changed here while not connected: this one wins */
+            await l.putLayout(layoutText()).catch((e) => console.log('layout not stored: ' + e.message));
+            cfg.layoutPending = false;
+            saveCfg();
+            return;
+        }
+        const text = await l.getLayout();
+        if (l !== link) return;
+        if (text === null) {                               /* none stored (or a T2 link before 1.3.6) */
+            if (IN_APP) await l.putLayout(layoutText()).then(() => toast('Display stored on the T2 link'))
+                .catch((e) => console.log('layout not stored: ' + e.message));
+            return;
+        }
+        let o = null;
+        try { o = cleanLayout(JSON.parse(text)); } catch (e) { /* not JSON */ }
+        if (o) applyLayout(o); else console.log('layout from the T2 link not usable: kept this one');
+    } catch (e) { console.log('layout: ' + e.message); } finally { layoutBusy = false; }
+}
+
 async function onSynced(l) {
     if (l !== link) return;
     linkState = 'syncing';
     linkError = '';
     t2Sleeping = false;
     sigOf = new Map(l.catalog.filter(Boolean).map((c) => [c.key, c.sig]));
+    await syncLayout(l);
     await configureNodes();
     try { await l.refreshBms(); } catch (e) { /* older T2 link */ }
     linkState = 'up';
-    formBasic.verify();
-    formAdv.verify();
-    formChg.verify();
+    for (const f of T2_FORMS) f.verify();
     verifyPin();
+    renderLock();
     checkDefaultPin();
     checkFirmware().catch((e) => console.log('firmware check: ' + e.message));
     await applyViews();
@@ -83,9 +169,10 @@ function wire(l) {
         for (const c of changed) if (c.ok && c.key) seen.set(node + ':' + c.key, t);
     });
     l.on('sleep', () => { t2Sleeping = true; });
+    l.on('layout', () => { if (l === link && linkState === 'up') syncLayout(l).then(() => configureNodes()).then(() => applyViews()); });
     l.on('ready', () => render());
     l.on('online', () => applyViews());
-    l.on('config', () => { if (screen === 'settings') { formBasic.render(); formAdv.render(); formChg.render(); } });
+    l.on('config', () => { if (screen === 'settings') { for (const f of T2_FORMS) f.render(); renderLock(); } });
     l.on('error', (e) => console.log('gen4link: ' + (e && e.message)));
 }
 
@@ -166,6 +253,7 @@ async function pickWeb() {
         return;
     }
     cfg.t2name = webTransport.name || 'T2 link';
+    useCachedLayout();
     show('home');
     startLink(webTransport);
 }
@@ -174,7 +262,9 @@ function pick(d) {
     Native.stopScan();
     cfg.t2addr = d.address;
     cfg.t2name = d.name || d.address;
+    cfg.layoutPending = false;                           /* an unsent change was for the other one */
     saveCfg();
+    useCachedLayout();                                   /* that boat's cards, until it says otherwise */
     show('home');
     startLink();
 }

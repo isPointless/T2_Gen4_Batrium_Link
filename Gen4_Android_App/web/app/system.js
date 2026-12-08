@@ -12,7 +12,11 @@ function ask(title, text, o = {}) {
     $('#modal-text').textContent = text;
     const inp = $('#modal-input');
     inp.hidden = !o.input;
-    inp.value = '';
+    inp.value = o.value || '';
+    /* default: a PIN (hidden digits); o.text: plain text, e.g. a name */
+    inp.type = o.text ? 'text' : 'password';
+    inp.inputMode = o.text ? 'text' : 'numeric';
+    inp.maxLength = o.maxLength || 64;
     $('#modal-progress').hidden = true;
     $('#modal-yes').hidden = false;
     $('#modal-no').hidden = o.no === false;

@@ -45,7 +45,7 @@ static ble_link_rx_fn    s_rx;
 static ble_link_gone_fn  s_gone;
 static uint32_t          s_passkey;
 static uint8_t           s_own_addr_type;
-static char              s_name[24];
+static char              s_name[32];          /* "Gen4Link_" + a 20-character boat name */
 
 static const ble_uuid128_t UUID_SVC = BLE_UUID128_INIT(GP_UUID_SERVICE_LE);
 static const ble_uuid128_t UUID_REQ = BLE_UUID128_INIT(GP_UUID_REQUEST_LE);
@@ -480,4 +480,40 @@ int ble_link_connections(void)
     return n;
 }
 
+int ble_link_paired_connections(void)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_CONN; i++) n += s_conn[i].used && secure_enough(s_conn[i].handle) ? 1 : 0;
+    return n;
+}
+
 const char *ble_link_name(void) { return s_name; }
+
+/* the rename runs in the host task, like everything else that touches the advertising */
+static char                 s_new_name[sizeof(s_name)];
+static portMUX_TYPE         s_name_mux = portMUX_INITIALIZER_UNLOCKED;
+static struct ble_npl_event s_rename_ev;
+
+static void rename_now(struct ble_npl_event *ev)
+{
+    (void)ev;
+    taskENTER_CRITICAL(&s_name_mux);
+    strlcpy(s_name, s_new_name, sizeof(s_name));
+    taskEXIT_CRITICAL(&s_name_mux);
+    ble_svc_gap_device_name_set(s_name);
+    if (!s_synced) return;                          /* advertising starts with it later */
+    if (ble_gap_adv_active()) ble_gap_adv_stop();
+    if (ble_link_connections() < MAX_CONN) advertise();
+    ESP_LOGI(TAG, "advertising as %s", s_name);
+}
+
+void ble_link_rename(const char *name)
+{
+    taskENTER_CRITICAL(&s_name_mux);
+    strlcpy(s_new_name, name, sizeof(s_new_name));
+    taskEXIT_CRITICAL(&s_name_mux);
+    static bool inited;
+    if (!inited) { ble_npl_event_init(&s_rename_ev, rename_now, NULL); inited = true; }
+    if (!ble_npl_event_is_queued(&s_rename_ev))      /* queued already: it takes the newest name */
+        ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_rename_ev);
+}

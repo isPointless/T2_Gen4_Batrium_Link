@@ -37,7 +37,7 @@ log('golden vectors (written by the C encoder)');
 const lines = (await readText('clients/js/test/vectors.txt')).split('\n').filter((l) => l && l[0] !== '#');
 const V = {};
 for (const l of lines) { const [name, h] = l.split(' '); V[name] = unhex(h); }
-check(Object.keys(V).length === 33, 'vector count ' + Object.keys(V).length);
+check(Object.keys(V).length === 37, 'vector count ' + Object.keys(V).length);
 
 const expect = {
     info: { type: MSG.INFO, version: 1, nSignals: 41, maxNodes: 8, maxSignals: 32, flags: 1, uptimeMs: 123456, fw: 'gen4link 1.0', board: 'LilyGO T-2Can' },
@@ -81,6 +81,10 @@ const expect = {
     req_ota_data: { type: REQ.OTA_DATA, reqId: 19, offset: 0x1C2, data: new Uint8Array([0xE9, 0x05, 0x02, 0x20, 0xA5]) },
     req_ota_end: { type: REQ.OTA_END, reqId: 20 },
     req_ota_abort: { type: REQ.OTA_ABORT, reqId: 21 },
+    layout: { type: MSG.LAYOUT, total: 7, offset: 0, data: new Uint8Array([...'{"v":1}'].map((c) => c.charCodeAt(0))) },
+    req_layout_get: { type: REQ.LAYOUT_GET, reqId: 23 },
+    req_layout_put: { type: REQ.LAYOUT_PUT, reqId: 24, total: 1000, offset: 900, data: new Uint8Array([...'{"v":1}'].map((c) => c.charCodeAt(0))) },
+    req_name: { type: REQ.NAME, reqId: 25, name: 'Panta Rhei' },
     req_chg_test: { type: REQ.CHG_TEST, reqId: 22, value: 30 },
 };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -150,6 +154,7 @@ class SimDevice {
         this.nodes = new Map([[1, { flags: 15, idState: 2, sw: '0705.0014' }], [5, { flags: 3, idState: 3, sw: '' }]]);
         this.sel = new Map([[1, new Map([[1, 20]])]]);
         this.requests = [];
+        this.layout = new Uint8Array(0);
     }
     open(onFragment, onClose) { this.toClient = onFragment; this.onClose = onClose; return Promise.resolve(); }
     close() { return Promise.resolve(); }
@@ -178,12 +183,23 @@ class SimDevice {
         case REQ.NODES: for (const id of this.nodes.keys()) this.send(this.nodeMsg(id)); return 0;
         case REQ.SELECTION: for (const n of this.sel.keys()) if (!q.node || q.node === n) this.send(this.selMsg(n)); return 0;
         case REQ.NODE_ADD: this.nodes.set(q.node, { flags: 4, idState: 0, sw: '' }); this.sel.set(q.node, new Map()); this.send({ type: MSG.EVENT, kind: EVENT.CONFIG, node: 0 }); return 0;
+        case REQ.NODE_DEL: if (!this.sel.has(q.node)) return STATUS.NODE; this.nodes.delete(q.node); this.sel.delete(q.node); return 0;
         case REQ.SIG_SET:
             if (!this.sel.has(q.node)) return STATUS.NODE;
             if (q.value < 5) return STATUS.RANGE;
             this.sel.get(q.node).set(q.sig, q.value); return 0;
         case REQ.SET: if (q.setting === 2 && q.value < 10) return STATUS.RANGE; this.settings[q.setting] = q.value; return 0;
         case REQ.MON_RESET: case REQ.VIEW: case REQ.VIEW_END: return 0;
+        case REQ.LAYOUT_GET:
+            if (this.noLayout) return STATUS.BAD_REQUEST;
+            for (let off = 0; off < this.layout.length; off += 900)
+                this.send({ type: MSG.LAYOUT, total: this.layout.length, offset: off, data: this.layout.subarray(off, off + 900) });
+            return 0;
+        case REQ.LAYOUT_PUT:
+            if (q.offset === 0) this.layoutIn = new Uint8Array(q.total);
+            this.layoutIn.set(q.data, q.offset);
+            if (q.offset + q.data.length === q.total) { this.layout = this.layoutIn; this.send({ type: MSG.EVENT, kind: EVENT.LAYOUT, node: 0 }); }
+            return 0;
         default: return STATUS.BAD_REQUEST;
         }
     }
@@ -234,6 +250,30 @@ class SimDevice {
     await link.addNode(2);
     await new Promise((r) => setTimeout(r, 20));
     check(link.nodes.get(2).configured && link.selection.has(2) && seen.config === 1, 'addNode, config event');
+    await link.addNode(3);
+    await link.removeNode(3);
+    check(!link.nodes.has(3) && !link.selection.has(3), 'removeNode: a node the device no longer lists is dropped');
+    dev.nodes.delete(2); dev.sel.delete(2);           /* removed on the device by another client */
+    await link.refreshNodes();
+    check(!link.nodes.has(2) && link.nodes.has(1), 'refreshNodes drops nodes no longer listed');
+    dev.nodes.set(2, { flags: 4, idState: 0, sw: '' }); dev.sel.set(2, new Map());
+    await link.refreshNodes(); await link.refreshSelection();
+
+    /* the display layout: none, stored in parts, read back, older device */
+    check(await link.getLayout() === null, 'no layout stored: null');
+    let layoutEvents = 0;
+    link.on('layout', () => layoutEvents++);
+    const big = JSON.stringify({ v: 1, cards: Array.from({ length: 40 }, (_, i) => ({ type: 'node', id: i + 1, name: 'Thruster \u00E9 ' + i })) });
+    await link.putLayout(big);
+    await new Promise((r) => setTimeout(r, 10));
+    check(dev.requests.filter((q) => q.type === REQ.LAYOUT_PUT).length === Math.ceil(dev.layout.length / 900) && layoutEvents === 1, 'layout sent in parts, event');
+    check(await link.getLayout() === big, 'layout read back (' + big.length + ' chars)');
+    let tooBig = null;
+    try { await link.putLayout('x'.repeat(5000)); } catch (e) { tooBig = e; }
+    check(tooBig && tooBig.status === STATUS.RANGE, 'layout over 3072 bytes refused');
+    dev.noLayout = true;
+    check(await link.getLayout() === null, 'older device: null');
+    dev.noLayout = false;
 
     /* pushed events */
     dev.send({ type: MSG.SAMPLES, node: 1, tMs: 100, samples: [{ sig: 1, status: 0, value: 1520 }, { sig: 0, status: 0, value: 48.25 }] });

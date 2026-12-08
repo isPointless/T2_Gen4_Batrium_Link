@@ -71,6 +71,7 @@
 #include "monitor.h"
 #include "power.h"
 #include "ota.h"
+#include "store.h"
 #include "remote.h"
 #include "sdo.h"
 
@@ -194,7 +195,7 @@ static const app_setting_t s_settings[] = {
     { GP_SET_FAULTLIST,      "faultlist", "read the fault list (0x5300) when a node comes online", 0, 1,        false, false },
     { GP_SET_SLEEP_ON,       "sleep",     "deep sleep when the bus is silent",                     0, 1,        false, false },
     { GP_SET_SLEEP_IDLE_S,   "sleepidle", "deep sleep after this many s of a silent bus",          5, 86400,    false, false },
-    { GP_SET_BOOT_DELAY_S,   "bootdelay", "listen only for this many s after a start",             0, 600,      false, false },
+    { GP_SET_BOOT_DELAY_S,   "bootdelay", "wait this many s after a start, and after a controller's boot-up, before talking to it", 0, GEN4_BOOT_DELAY_MAX_S, false, false },
     { GP_SET_BMS_KBIT,       "bmskbit",   "battery CAN (CAN A) bit rate, kbit/s",                125, 1000,   false, true  },
     { GP_SET_BMS_BASE,       "bmsbase",   "Batrium Native 2.0 base address (0 = detect protocol and base)", 1, 0x1FFFFFF8u, true, true },
     { GP_SET_QUIET,          "quiet",     "send nothing on the thruster bus while no app or console listens", 0, 1, false, false },
@@ -218,6 +219,7 @@ static const app_setting_t s_settings[] = {
     { GP_SET_SPOOF_V,        "spoofv",    "that status's voltage, 0.1 V (0 = the shunt's voltage)", 1, 10000, true, false },
     { GP_SET_SPOOF_A,        "spoofa",    "that status's current, 0.1 A", 1, 3000, false, false },
     { GP_SET_CHG_ON,         "chgon",     "Batrium charge flag values meaning charging is on, bit n = value n (5 = values 0 and 2)", 1, 255, false, false },
+    { GP_SET_BLE_LOCK,       "blelock",   "hardware settings locked over BLE (CAN, Batrium address, charger, sleep, PIN, boat name); BLE can only lock", 0, 1, false, false },
 };
 #define N_SETTINGS (sizeof(s_settings) / sizeof(s_settings[0]))
 
@@ -269,6 +271,7 @@ uint32_t app_setting_get(uint8_t id)
     case GP_SET_SPOOF_V:        return g_cfg.chg_spoof_v_dv;
     case GP_SET_SPOOF_A:        return g_cfg.chg_spoof_a_da;
     case GP_SET_CHG_ON:         return g_cfg.chg_on_values;
+    case GP_SET_BLE_LOCK:       return g_cfg.ble_lock ? 1 : 0;
     default:                    return 0;
     }
 }
@@ -297,7 +300,7 @@ uint8_t app_setting_set(uint8_t id, uint32_t v)
     case GP_SET_FAULTLIST:      g_bus.fault_list_auto = v != 0; break;
     case GP_SET_SLEEP_ON:       g_cfg.sleep_on = v != 0; break;
     case GP_SET_SLEEP_IDLE_S:   g_cfg.sleep_idle_s = v; break;
-    case GP_SET_BOOT_DELAY_S:   g_cfg.boot_delay_s = v; break;
+    case GP_SET_BOOT_DELAY_S:   g_cfg.boot_delay_s = v; g_bus.node_boot_ms = v * 1000u; break;
     case GP_SET_BMS_KBIT:       g_cfg.bms_kbit = v; break;
     case GP_SET_BMS_BASE:       g_cfg.bms_base = v; break;
     case GP_SET_QUIET:          g_cfg.quiet = v != 0; break;
@@ -322,6 +325,7 @@ uint8_t app_setting_set(uint8_t id, uint32_t v)
     case GP_SET_SPOOF_V:        g_cfg.chg_spoof_v_dv = (uint16_t)v; break;
     case GP_SET_SPOOF_A:        g_cfg.chg_spoof_a_da = (uint16_t)v; break;
     case GP_SET_CHG_ON:         g_cfg.chg_on_values = (uint8_t)v; break;
+    case GP_SET_BLE_LOCK:       g_cfg.ble_lock = v != 0; break;
     default:                    return GP_E_SETTING;
     }
     if (!app_cfg_save()) return GP_E_STORAGE;
@@ -474,10 +478,8 @@ static void ble_start(uint32_t t, const char *why)
 {
     if (g_ble_on) return;
     g_ble_on = true;
-    uint8_t mac[6] = { 0 };
-    (void)esp_read_mac(mac, ESP_MAC_BT);
-    static char name[24];
-    snprintf(name, sizeof(name), "Gen4Link-%02X%02X", mac[4], mac[5]);
+    static char name[32];
+    store_ble_name(name, sizeof(name));             /* Gen4Link_<boat name>, or Gen4Link-XXXX */
     remote_init(name, (uint32_t)g_cfg.ble_passkey);
     char line[64];
     snprintf(line, sizeof(line), "Z,%" PRIu32 ",BLE ON,%s", t, why);
@@ -508,7 +510,7 @@ static void ble_check(uint32_t t)
 static void sleep_check(uint32_t t)
 {
     if (!g_cfg.sleep_on || power_usb_connected() || ota_active()) return;
-    if (!g_cfg.sleep_conn && ble_link_connections() > 0) return;
+    if (!g_cfg.sleep_conn && ble_link_paired_connections() > 0) return;
     /* freshly powered: time to connect the app and set things up */
     if (g_wake == POWER_WAKE_COLD && t - g_t_boot < COLD_AWAKE_MS) return;
     tc_charger_t c;
@@ -548,7 +550,7 @@ static void sleep_check(uint32_t t)
 static void quiet_check(uint32_t t)
 {
     static uint32_t t_listener;
-    bool listener = ble_link_connections() > 0 || power_usb_connected();
+    bool listener = ble_link_paired_connections() > 0 || power_usb_connected();
     if (listener || !t_listener) t_listener = t;
     bool want = g_cfg.quiet && !listener && t - t_listener >= 5000;
     if (want == g_quiet_now) return;
@@ -590,7 +592,7 @@ static void can_task(void *arg)
 
         uint32_t t = g_bus.can->now_ms(NULL);
         busload_tick(&g_load, t);
-        if (t - t_service >= 100) {
+        if (t - t_service >= 100 || can_twai_listening()) {
             t_service = t;
             can_twai_service();
         }
@@ -1317,6 +1319,12 @@ static int cmd_ble(int argc, char **argv)
         if (!app_cfg_save()) { printf("saving failed\n"); return 1; }
         restart_soon("passkey saved (pairings are forgotten)");
     }
+    if (argc >= 3 && strcmp(argv[1], "lock") == 0) {           /* only here, over USB: not a BLE setting */
+        bool on = strcmp(argv[2], "on") == 0;
+        if (!on && strcmp(argv[2], "off") != 0) { printf("usage: ble lock on|off\n"); return 1; }
+        g_cfg.ble_lock = on;
+        if (!app_cfg_save()) { printf("saving failed\n"); return 1; }
+    }
     printf("BLE: %s, %d client(s) connected, pairing with passkey required\n",
            g_ble_on ? ble_link_name() : "off until there is traffic", ble_link_connections());
     if (g_ble_on) {
@@ -1325,7 +1333,10 @@ static int cmd_ble(int argc, char **argv)
         if (locked) printf("pairing refused for another %" PRIu32 " s after 3 wrong passkeys (a restart clears it)\n", locked);
         else if (fails) printf("%d wrong passkey(s) in a row (3 lock pairing for 10 min)\n", fails);
     }
-    printf("usage: ble pin <6 digits>   (saved, restarts, forgets all pairings)\n");
+    printf("lock: %s\n", g_cfg.ble_lock ? "ON: CAN bit rates, Batrium address, charger and sleep settings, PIN and boat name only over USB"
+                                         : "off: every setting can be changed over BLE (a client can lock; only USB unlocks)");
+    printf("usage: ble pin <6 digits>   (saved, restarts, forgets all pairings)\n"
+           "       ble lock on|off      (saved; buses, charger, sleep, PIN and boat name over USB only)\n");
     return 0;
 }
 
@@ -1363,7 +1374,7 @@ static void register_commands(void)
         { .command = "busload", .help = "busload [reset]: thruster bus load per kind of traffic",         .func = cmd_busload },
         { .command = "bms",     .help = "bms: battery bus: Batrium and charger state",                    .func = cmd_bms },
         { .command = "chgtest", .help = "chgtest [s]: spoof test, the made-up charger status on CAN A (0 = stop)", .func = cmd_chgtest },
-        { .command = "ble",     .help = "ble | ble pin <6 digits>: BLE state / pairing passkey (saved, restarts)", .func = cmd_ble },
+        { .command = "ble",     .help = "ble | ble pin <6 digits> | ble lock on|off: BLE state / pairing passkey (saved, restarts) / bus and charger settings over USB only", .func = cmd_ble },
         { .command = "config",  .help = "config | config save | config reset",                         .func = cmd_config },
         { .command = "status",  .help = "nodes, settings and CAN state",                                .func = cmd_status },
         { .command = "use",     .help = "use <node>: node for read, level, fault ctrl",      .func = cmd_use },
@@ -1420,8 +1431,6 @@ void app_main(void)
     gen4_bus_hold(&g_bus, g_cfg.boot_delay_s * 1000u);   /* let the controllers start first */
     for (uint8_t i = 0; i < g_cfg.n_nodes && !g_use; i++) g_use = g_cfg.node[i].id;
 
-    e = can_twai_start(&g_can);
-    if (e != ESP_OK) ESP_LOGE(TAG, "CAN start failed: %s (fix with: can <kbit>)", esp_err_to_name(e));
     ESP_LOGI(TAG, "%s, %s, %s; %u configured node(s); listening only for %" PRIu32 " s", CONFIG_GEN4_BOARD_NAME,
              app_fw_version(), power_wake_name(g_wake), g_cfg.n_nodes, g_cfg.boot_delay_s);
 
@@ -1432,6 +1441,9 @@ void app_main(void)
 
     xTaskCreatePinnedToCore(out_task, "out", 3072, NULL, 3, NULL, 1);
     xTaskCreatePinnedToCore(can_task, "can", 6144, NULL, 6, NULL, 0);
+    /* after the task that reads it: frames don't pile up in the queue while BLE starts */
+    e = can_twai_start(&g_can);
+    if (e != ESP_OK) ESP_LOGE(TAG, "CAN start failed: %s (fix with: can <kbit>)", esp_err_to_name(e));
 
     esp_console_repl_t *repl = NULL;
     esp_console_repl_config_t rc = ESP_CONSOLE_REPL_CONFIG_DEFAULT();

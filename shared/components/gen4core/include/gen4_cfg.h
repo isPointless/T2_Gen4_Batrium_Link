@@ -47,6 +47,8 @@
 #include "gen4_link.h"
 #include "monitor.h"
 
+#define GEN4_BOOT_DELAY_MAX_S 30u
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -71,7 +73,7 @@ typedef struct {
     uint32_t        alive_ms;
     bool            sleep_on;
     uint32_t        sleep_idle_s;
-    uint32_t        boot_delay_s;
+    uint32_t        boot_delay_s;    /* 0..GEN4_BOOT_DELAY_MAX_S: after a start, and after a controller's boot-up */
     int32_t         ble_passkey;     /* 0..999999, -1 = no pairing */
     uint32_t        bms_kbit;        /* second CAN bus (BMS), kbit/s */
     uint32_t        bms_base;        /* Batrium base address, 0 = detect */
@@ -89,6 +91,7 @@ typedef struct {
     bool            chg_spoof;
     uint16_t        chg_spoof_v_dv, chg_spoof_a_da;  /* 0 V = the shunt's voltage */
     uint8_t         chg_on_values;   /* charge flag values meaning "charging on", bit n = value n */
+    bool            ble_lock;        /* bus and charger settings only over USB (console "ble lock") */
     uint32_t        probe_ms;
     uint32_t        ident_tries;
     uint32_t        max_fails;

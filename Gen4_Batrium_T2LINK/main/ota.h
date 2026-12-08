@@ -19,6 +19,9 @@ uint8_t ota_end(uint16_t conn, char *why, size_t why_len);
 void    ota_abort(void);
 /* An update is running (no deep sleep meanwhile); conn: whose. */
 bool    ota_active(void);
+/* An update that got no data for idle_ms is given up (it would keep the device awake).
+ * Call from the task that runs the update. */
+void    ota_expire(uint32_t idle_ms);
 bool    ota_owned_by(uint16_t conn);
 /* Mark the running image good (first start after an update) and move the rollback limit
  * up when this version is the newest so far; call once all is up. */

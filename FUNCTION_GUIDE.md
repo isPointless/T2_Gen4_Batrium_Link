@@ -76,6 +76,27 @@ console command or Bluetooth request can change it:
     made-up one), for the Batrium.
 - **Bluetooth:** the protocol has no request that reads or writes a controller's objects
   directly; an app only chooses which known values are polled, at most every 200 ms.
+- **Listen-only first:** after every start and wake-up, CAN B is listen-only: the T2
+  doesn't acknowledge, send or signal errors. It goes to normal mode after 2 valid frames,
+  i.e. once the bit rate is proven right. At a wrong bit rate it stays silent instead of
+  destroying the controllers' frames with error flags. In normal mode, if it is error
+  passive or bus-off and hasn't received a valid frame for 3 s, it goes back to
+  listen-only (`can` shows `listen-only` and a `silenced` count).
+- **Paced:** the T2's own SDO requests are limited to about 20 % of the bus (with their
+  answers), whatever the apps ask for (`paced` in `can` counts the held-back ones). SDO
+  requests rank above heartbeats on the bus, so this keeps the heartbeats on time.
+- **Lock:** the hardware settings can be locked: the CAN bit rates, the Batrium base
+  address, all charger settings (and the spoof test), the sleep settings (a T2 link kept
+  awake drains the battery), the Bluetooth PIN and the boat name can then not be changed
+  over Bluetooth ("locked: change it over USB"). The app can lock
+  (Settings → Advanced → Lock, with a confirmation that lists them; setting `blelock` 1), but
+  never unlock: only USB does (`ble lock off` or `blelock 0` in the console, or "Settings
+  lock" on the flasher page). Locked rows are greyed out in the app; a tap says why. Off by
+  default; the Victron key, the controllers, polling and the display stay changeable.
+- **Flash budget:** changes from Bluetooth that write the flash may come 30 at once, then
+  one per 20 s ("too many changes"), so a client can't wear out the settings' flash.
+  Connections that don't pair within 60 s are closed and don't keep the T2 awake; an
+  update that gets no data for 30 s is given up.
 - **Console:** the bench commands `write`, `login`, `logout` and `sdo setup` are gone. The
   dev kit's PC tools are separate programs for the bench and not bound by this.
 
@@ -105,8 +126,11 @@ console command or Bluetooth request can change it:
 
 ### Starting up
 
-1. **Listen only.** After power-on or a wake-up it only listens for 10 s (`bootdelay`),
-   so the controllers can start first.
+1. **Listen only.** After power-on or a wake-up it only listens for 10 s (`bootdelay`,
+   0–30 s), so the controllers can start first. The same wait applies to one controller
+   whose key is switched on while the T2 link runs: after its boot-up message it is left
+   alone for `bootdelay` s, then identified. A controller that answers with errors while
+   it starts is tried again (after 2 s, 10 s, …), not taken for another device.
 2. **Ready.** It prints `R,<ms>,READY` and identifies the controllers it hears:
    `N,...,2,Gen4,...,0705.0015`.
 3. **SDO channel.** For each configured node it checks whether the controller has an SDO
@@ -372,7 +396,7 @@ Lines start with one letter, then the T2's time in ms:
 | `sleepconn` | 0 | 1 = sleep also while an app is connected |
 | `bmswake` | 120 | awake s after a battery-bus wake-up (0 = it can't wake it) |
 | `chgcheck` / `chglisten` | 5 / 5 | charger check: every … min, listen … s (0 = never) |
-| `bootdelay` | 10 | listen only for … s after a start |
+| `bootdelay` | 10 | 0–30: listen only for … s after a start, and wait as long after a controller's boot-up |
 | `chgbus` | 0 | the charger's bus: 0 = CAN A (listen only), 1 = CAN B (the T2 commands it) |
 | `chgv` / `chga` | 0 / 0 | charge voltage / current, 0.1 V / 0.1 A (0 = not set) |
 | `chglowmv` / `chglowa` | 0 / 0 | low current from this highest cell (mV) / that current (0.1 A); 0 = off |
@@ -500,6 +524,14 @@ default).
   - **The charger card** appears only while the TC charger reports. When the thrusters
     are off it takes their place (typical at the berth); when they are on it is added.
     Its mark is the steering console (`stuurstand`).
+  - **Charging estimates** on the charger card: *time to 98 %* and *98 % at* (clock time),
+    from the Batrium's state of charge and capacity and the charging current (the
+    battery's shunt, averaged over a minute); *Full (Batrium estimate)* when the Batrium
+    sends one. Not to 100 %: at the top the Batrium balances the cells (bypass), which
+    takes minutes to hours. The (i) on the card explains this. No estimate for the 12 V
+    (Victron) battery: its state of charge isn't known.
+  - **A controller heard but not polled yet** (boot delay, identification) shows
+    STARTING UP… instead of OFF.
 
   - **Thruster power** is the controller's battery voltage × battery current.
   - **Battery power out and current out** are positive while discharging.
@@ -750,7 +782,8 @@ controller's fault list.
   Wh/NM; smoothed over about a minute; at standstill the average of earlier runs, kept on
   the tablet), range, time until empty, power used, energy left. Power comes from the
   Batrium's shunt when there is one (else the thrusters), speed from the GPS, energy left
-  from the Batrium's remaining Ah × voltage.
+  from the Batrium's remaining Ah × voltage. Hidden while charging, unless its "While
+  charging" is set to Shown.
 - **12 V charger** (Victron Blue Smart): on the charger card (state, V, A) and in the battery
   details. Its Instant Readout key goes under Advanced (one field, saved as four T2
   settings and confirmed).

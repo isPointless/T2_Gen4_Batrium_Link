@@ -50,11 +50,17 @@ function busEstimate(cards) {
 
 const T2_BASIC = [
     { n: 'sleep', label: 'Sleep when the thrusters are off', opts: [[1, 'On'], [0, 'Off']] },
-    { n: 'sleepidle', label: '… after the thruster bus (CAN B) is quiet for', opts: [[30, '30 s'], [60, '1 min'], [300, '5 min'], [900, '15 min']] },
     { n: 'sleepconn', label: 'Sleep also while this app is connected', opts: [[0, 'No'], [1, 'Yes']] },
-    { n: 'chgcheck', label: 'Asleep: look for the shore charger every', sub: 'awake while the charger is on, to read the battery',
+    { n: 'chgcheck', label: 'Asleep: wake to look for the shore charger every',
+      sub: 'if the charger is on, the T2 link stays awake and reads the battery while it charges',
       opts: [[0, 'Never'], [3, '3 min'], [5, '5 min'], [10, '10 min'], [15, '15 min']], off: chargerOnB },
-    { n: 'chglisten', label: '… listening for', sub: 'the charger reports every second', opts: [[3, '3 s'], [5, '5 s'], [10, '10 s'], [25, '25 s']], off: chargerOnB },
+];
+/* Advanced → Sleep */
+const T2_SLEEP = [
+    { n: 'sleepidle', label: 'Sleep after the thruster bus (CAN B) is quiet for', opts: [[30, '30 s'], [60, '1 min'], [300, '5 min'], [900, '15 min']] },
+    { n: 'chglisten', label: 'Charger check: listen for', sub: 'each time it wakes to look for the charger; the charger reports every second',
+      opts: [[3, '3 s'], [5, '5 s'], [10, '10 s'], [25, '25 s']], off: chargerOnB },
+    { n: 'bmswake', label: 'Battery off at sleep: wake when it starts talking, then stay awake', sub: 's. Only for a battery bus that falls silent (Batrium switched off); one that always talks uses the charger check instead. 0 = never', num: [0, 3600] },
 ];
 const KBIT = [[125, '125'], [250, '250'], [500, '500'], [1000, '1000']];
 const T2_ADV = [
@@ -64,8 +70,7 @@ const T2_ADV = [
     { n: 'pdo', label: 'Values from the controllers\u2019 PDOs', sub: 'reads which TPDOs are enabled when a controller comes online; values that arrive in PDOs are not polled',
       opts: [[1, 'On'], [0, 'Off']] },
     { n: 'quiet', label: 'Silent on the thruster bus while nobody watches', opts: [[1, 'On'], [0, 'Off']] },
-    { n: 'bootdelay', label: 'After a start, wait before talking to the controllers', opts: [[0, '0 s'], [5, '5 s'], [10, '10 s'], [20, '20 s'], [30, '30 s']] },
-    { n: 'bmswake', label: 'Battery off at sleep: wake when it starts talking, then stay awake', sub: 's. Only for a battery bus that falls silent (Batrium switched off); one that always talks uses the charger check instead. 0 = never', num: [0, 3600] },
+    { n: 'bootdelay', label: 'Wait before talking to a controller that starts', sub: 's, 0–30: after the T2 link starts, and after a controller\u2019s key is switched on', num: [0, 30] },
     { n: 'timeout', label: 'SDO timeout', sub: 'ms', num: [10, 60000] },
     { n: 'alive', label: 'A controller is offline after', sub: 'ms without a frame', num: [200, 60000] },
     { n: 'probe', label: 'Look for an absent controller every', sub: 'ms; 0 = never', num: [0, 600000] },
@@ -73,8 +78,6 @@ const T2_ADV = [
     { n: 'fails', label: 'Failures in a row before a value is suspended', num: [1, 100] },
     { n: 'retry', label: 'Read a suspended value again every', sub: 'ms', num: [1000, 3600000] },
     { n: 'faultlist', label: 'Read the fault list when a controller comes online', opts: [[1, 'On'], [0, 'Off']] },
-    { n: 'vickey', key: true, label: '12 V charger (Victron Blue Smart): Instant Readout key',
-      sub: 'VictronConnect \u2192 charger \u2192 \u2699 \u2192 Product info \u2192 Instant readout via Bluetooth: on, Show encryption data. Empty = off. Read only while the TC charger is on' },
 ];
 
 /* the charger on CAN B (saved on the T2 link): no charger-check wake-ups, its messages wake it */
@@ -103,7 +106,59 @@ const T2_CHG = [
     { n: 'spoofa', label: '\u2026 its current', sub: 'A', scale: 0.1, dec: 1, num: [1, 3000], off: onB },
     { n: 'chgon', label: 'Charge flag values that mean "charging on"', sub: 'the Batrium\u2019s charge control flags byte (Battery \u2192 Status shows it raw); others mean off',
       bits: 8, off: onB },
+    { n: 'vickey', key: true, label: '12 V charger (Victron Blue Smart): Instant Readout key',
+      sub: 'VictronConnect \u2192 charger \u2192 \u2699 \u2192 Product info \u2192 Instant readout via Bluetooth: on, Show encryption data. Empty = off. Read only while the TC charger is on' },
 ];
+
+/* ---------------------------------------------------------------- the lock (since 1.3.6)
+ * The T2 link's hardware settings can be locked: a client can lock them (setting blelock),
+ * only USB unlocks (the web flasher's "Settings lock", or the console). Locked rows are
+ * shown greyed out; a tap says why. */
+const LOCKED = new Set(['can', 'bmskbit', 'bmsbase', 'chgbus', 'chgv', 'chga', 'chglowmv', 'chglowa', 'spoof', 'spoofv', 'spoofa', 'chgon',
+    'sleep', 'sleepidle', 'sleepconn', 'chgcheck', 'chglisten', 'bmswake']);
+const LOCK_SHORT = 'Locked on the T2 link: unlock it over USB';
+const LOCK_LONG = 'Locked on the T2 link. To change this, connect the T2 link to a computer over USB and use ' +
+    '\u201CSettings lock\u201D on the flasher page (ispointless.github.io/T2_Gen4_Batrium_Link) to unlock it.';
+function t2Locked() { return linkState === 'up' && !!link.settings && link.settings.blelock === 1; }
+const LOCK_LIST = '\u2022 the thruster bus (CAN B) bit rate\n\u2022 the battery bus (CAN A) bit rate and the Batrium base address\n' +
+    '\u2022 the charger: which bus, charge voltage and current, low-current mode, the charger status for the Batrium, ' +
+    'the charge flag values, the charger test\n\u2022 sleep: on or off, when, while connected, the charger check, the battery wake-up ' +
+    '(a T2 link kept awake drains the battery)\n\u2022 the Bluetooth PIN and the boat name';
+
+function renderLock() {
+    const up = linkState === 'up' && link.settings, has = up && link.settings.blelock !== undefined, on = t2Locked();
+    $('#lock-sub').textContent = !up ? 'connect to the T2 link' : !has ? 'needs T2 link firmware 1.3.6 or newer'
+        : on ? 'Locked: the buses, the charger, sleep, the PIN and the boat name can only be changed with the T2 link on USB'
+            : 'the buses, the charger, sleep, the PIN and the boat name; after locking only USB can change or unlock them';
+    $('#btn-lock').disabled = !has || on;
+    $('#btn-lock').textContent = on ? '\uD83D\uDD12 Locked' : 'Lock\u2026';
+    $('#lock-row').classList.toggle('locked', on);
+    $('#btn-pinchange').disabled = on;
+    $('#pin-row').classList.toggle('locked', on);
+    $('#pin-row').dataset.locked = on ? '1' : '';
+    $('#chgtest-row').classList.toggle('locked', on);
+    $('#chgtest-row').dataset.locked = on ? '1' : '';
+    if (on) $('#btn-chgtest').disabled = true;
+}
+
+async function lockSettings() {
+    if (linkState !== 'up') return ask('Not connected', 'Connect to the T2 link first.', { no: false });
+    if (link.settings.blepin === DEFAULT_PIN) {
+        if (await ask('Change the PIN first', 'The T2 link still has the default Bluetooth PIN. Once locked, the PIN can only ' +
+            'be changed over USB: choose your own PIN before locking.', { yes: 'Change PIN' })) changePin();
+        return;
+    }
+    if (!await ask('Lock the hardware settings?', 'After locking, these can no longer be changed over Bluetooth, by this app ' +
+        'or anyone else:\n\n' + LOCK_LIST + '\n\nOnly with the T2 link connected to a computer over USB can they be changed or ' +
+        'unlocked again (the flasher page, \u201CSettings lock\u201D). Everything else, such as the display, the controllers, ' +
+        'polling and the Victron key, stays as it is.', { yes: 'Lock' })) return;
+    try {
+        await link.set('blelock', 1);
+        toast(t2Locked() ? 'Locked: hardware settings only over USB' : 'Not confirmed by the T2 link');
+    } catch (e) { ask('Not locked', e.message, { no: false }); }
+    renderLock();
+    for (const f of T2_FORMS) f.render();
+}
 
 class T2Form {
     constructor(box, rows, saveBtn, msg) {
@@ -111,7 +166,10 @@ class T2Form {
         this.pending = new Map();              /* name -> value */
         this.status = new Map();               /* name -> [cls, text] */
         this.verifyAfterRestart = new Map();   /* name -> value */
-        box.addEventListener('click', (e) => this.click(e));
+        box.addEventListener('click', (e) => {
+            if (e.target.closest('.set.locked')) { toast(LOCK_LONG); return; }
+            this.click(e);
+        });
         box.addEventListener('change', (e) => this.change(e));
         saveBtn.onclick = () => this.save();
     }
@@ -167,7 +225,8 @@ class T2Form {
         const up = linkState === 'up' && link.settings;
         let html = '';
         for (const r of this.rows) {
-            const v = this.shown(r.n), offWhy = up && r.off ? r.off(this) : '', dis = up && !offWhy ? '' : ' disabled';
+            const locked = up && t2Locked() && LOCKED.has(r.n);
+            const v = this.shown(r.n), offWhy = locked ? LOCK_SHORT : up && r.off ? r.off(this) : '', dis = up && !offWhy ? '' : ' disabled';
             let ctl;
             if (r.bits) {
                 ctl = `<div class="seg">${Array.from({ length: r.bits }, (_, k) => `<button data-n="${r.n}" data-bit="${k}" ` +
@@ -187,7 +246,7 @@ class T2Form {
                 ctl = `<input class="num" data-n="${r.n}" inputmode="numeric" value="${v === undefined ? '' : v}"${dis}>`;
             }
             const st = this.status.get(r.n) || (this.pending.has(r.n) ? ['pend', 'not saved yet'] : null);
-            html += `<div class="set${this.pending.has(r.n) ? ' changed' : ''}${offWhy ? ' off' : ''}"><label>${esc(r.label)}` +
+            html += `<div class="set${this.pending.has(r.n) ? ' changed' : ''}${offWhy ? ' off' : ''}${locked ? ' locked' : ''}"><label>${esc(r.label)}` +
                 `${r.sub || offWhy ? `<small>${esc(offWhy || r.sub)}</small>` : ''}</label>` +
                 `<div class="ctl">${st ? `<span class="${st[0]}">${esc(st[1])}</span>` : ''}${ctl}</div></div>`;
         }
@@ -249,6 +308,8 @@ class T2Form {
 const formBasic = new T2Form($('#t2-basic'), T2_BASIC, $('#t2-basic-save'), $('#t2-basic-msg'));
 const formAdv = new T2Form($('#t2-adv'), T2_ADV, $('#t2-adv-save'), $('#t2-adv-msg'));
 const formChg = new T2Form($('#t2-chg'), T2_CHG, $('#t2-chg-save'), $('#t2-chg-msg'));
+const formSleep = new T2Form($('#t2-sleep'), T2_SLEEP, $('#t2-sleep-save'), $('#t2-sleep-msg'));
+const T2_FORMS = [formBasic, formAdv, formChg, formSleep];
 
 /* ---------------------------------------------------------------- settings: display (cards)
  * Edited as a draft; Save keeps it on the tablet and, in the app, adds the controllers
@@ -288,12 +349,13 @@ function renderCardList() {
             ids.map((x) => `<option${x === c.mark ? ' selected' : ''}>${esc(x)}</option>`).join('') +
             (c.mark && !ids.includes(c.mark) ? `<option selected>${esc(c.mark)}</option>` : '') + `</select></label>` +
             (isNode ? `<label>Direction bars ${seg('bars', i, c.bars ? 1 : 0, [[1, 'On'], [0, 'Off']])}</label>` : '') +
+            (c.type === 'efficiency' ? `<label>While charging ${seg('charging', i, c.charging ? 1 : 0, [[1, 'Shown'], [0, 'Hidden']])}</label>` : '') +
             `</div><table>` +
             c.fields.map((f, j) => `<tr><td>${esc(defs[f.k].label)} <span class="note">${esc(unitText(defs[f.k].unit))}</span></td>` +
                 `<td>${seg('big', i, f.big ? 1 : 0, [[1, 'Big'], [0, 'Small']], ` data-j="${j}"`)}</td>` +
                 `<td>${isNode && NF[f.k].sigs.length ? `<select data-act="ms" data-i="${i}" data-j="${j}">` +
                     RATES.map((r) => `<option value="${r}"${r === (f.ms || 1000) ? ' selected' : ''}>every ${r < 1000 ? r + ' ms' : r / 1000 + ' s'}</option>`).join('') + `</select>`
-                    : `<span class="note">${f.k === 'sog' ? 'GPS' : c.type === 'charger' ? 'sent by the charger' : c.type === 'efficiency' ? 'calculated' : 'sent by the battery'}</span>`}</td>` +
+                    : `<span class="note">${f.k === 'sog' ? 'GPS' : ['to98', 'at98'].includes(f.k) ? 'calculated' : f.k === 'full' ? 'sent by the battery' : c.type === 'charger' ? 'sent by the charger' : c.type === 'efficiency' ? 'calculated' : 'sent by the battery'}</span>`}</td>` +
                 `<td><button class="x" data-act="rmf" data-i="${i}" data-j="${j}">×</button></td></tr>`).join('') +
             `</table><div class="props"><select data-act="addf" data-i="${i}"><option value="">+ add a value…</option>` +
             Object.entries(defs).filter(([k]) => !c.fields.some((f) => f.k === k)).map(([k, d]) => `<option value="${k}">${esc(d.label)}</option>`).join('') +
@@ -336,6 +398,7 @@ function cardEdit(e, kind) {
     case 'down': [draft[i + 1], draft[i]] = [draft[i], draft[i + 1]]; break;
     case 'del': draft.splice(i, 1); break;
     case 'show': c.show = v === '1'; break;
+    case 'charging': c.charging = v === '1'; break;
     case 'id': c.id = +v; break;
     case 'size': c.size = +v; break;
     case 'mark': c.mark = v; break;
@@ -372,11 +435,16 @@ async function saveDisplay() {
     setTimeout(() => { delete msg.dataset.keep; }, 10000);
     $('#disp-save').disabled = true; $('#disp-undo').disabled = true;
     if (!IN_APP || linkState !== 'up') {
-        msg.textContent = IN_APP ? 'Saved on this tablet; the T2 link gets the controllers when it connects.' : 'Saved in this browser.';
+        if (IN_APP) { cfg.layoutPending = true; saveCfg(); cacheLayout(); }   /* sent on connecting, not replaced by the T2 link's */
+        msg.textContent = IN_APP ? 'Saved on this tablet; the T2 link gets it when it connects.' : 'Saved in this browser.';
         return;
     }
     msg.textContent = 'Saved on this tablet; telling the T2 link…';
-    const res = await syncNodes(before);
+    const res = [];
+    try { await link.putLayout(layoutText()); res.push('display stored on the T2 link ✓'); }
+    catch (e) { if (e.status !== STATUS.BAD_REQUEST) res.push('display: ✗ ' + e.message); }     /* BAD_REQUEST: before 1.3.6 */
+    cacheLayout();
+    res.push(...await syncNodes(before));
     msg.textContent = res.length ? res.join(' \u00B7 ') : 'Saved. The T2 link already has these controllers ✓';
     applyViews();
 }
@@ -412,7 +480,7 @@ const DEFAULT_PIN = 654321;
  * once per start of the app (or visit of the website); OK opens the change dialog. */
 let pinNagged = false;
 async function checkDefaultPin() {
-    if (pinNagged || !link || !link.settings || link.settings.blepin !== DEFAULT_PIN) return;
+    if (pinNagged || !link || !link.settings || link.settings.blepin !== DEFAULT_PIN || t2Locked()) return;
     pinNagged = true;
     const ok = await ask('Change the Bluetooth PIN', `${cfg.t2name || 'The T2 link'} still has the default Bluetooth PIN ` +
         `(${DEFAULT_PIN}). It is published, so anyone within Bluetooth range could pair with it, read the boat\u2019s data ` +
@@ -422,15 +490,34 @@ async function checkDefaultPin() {
 
 async function changePin() {
     if (linkState !== 'up') return ask('Not connected', 'Connect to the T2 link first.', { no: false });
+    if (t2Locked()) return ask('Locked', LOCK_LONG, { no: false });
     const a = await ask('Change the Bluetooth PIN', 'New PIN for the T2 link, 6 digits:', { input: true, yes: 'Next' });
     if (a === null) return;
     if (!/^\d{6}$/.test(a)) return ask('Not changed', 'The PIN must be 6 digits.', { no: false });
-    const b = await ask('Change the Bluetooth PIN', 'Enter the new PIN again:', { input: true, yes: 'Change' });
+    const b = await ask('Change the Bluetooth PIN', 'Enter the new PIN again:', { input: true, yes: 'Next' });
     if (b === null) return;
     if (a !== b) return ask('Not changed', 'The two PINs are not the same.', { no: false });
+    /* the boat name: the T2 link's Bluetooth name becomes Gen4Link_<name> */
+    const cur = /^Gen4Link_(.+)$/.exec(cfg.t2name || '');
+    const suggest = cur ? cur[1] : (cfg.boatName || '').replace(/[^A-Za-z0-9 _-]/g, '').trim().slice(0, NAME_MAX);
+    let name = null;
+    for (;;) {
+        name = await ask('Boat name', 'The T2 link shows up in Bluetooth as \u201CGen4Link_<boat name>\u201D. Up to ' + NAME_MAX +
+            ' letters, digits, spaces, - and _. Leave it empty for its own name (Gen4Link-\u2026, from its hardware).',
+        { input: true, text: true, maxLength: NAME_MAX, value: suggest, yes: 'Change' });
+        if (name === null) return;
+        name = name.trim();
+        if (name.length <= NAME_MAX && /^[A-Za-z0-9 _-]*$/.test(name)) break;
+        await ask('Boat name', 'Use up to ' + NAME_MAX + ' letters, digits, spaces, - and _.', { no: false });
+    }
     const v = parseInt(a, 10);
     $('#pin-msg').textContent = 'Sending…';
     try {
+        try {
+            await link.setName(name);
+            cfg.t2name = name ? 'Gen4Link_' + name : (cur ? 'T2 link' : cfg.t2name);
+            saveCfg();
+        } catch (e) { if (e.status !== STATUS.BAD_REQUEST) throw e; }      /* before 1.3.6: no names */
         const r = await link.set('blepin', v);
         if (window.Native && Native.setPin) Native.setPin(a);
         pinCheck = v;
@@ -456,12 +543,27 @@ function verifyPin() {
 function segSet(sel, v) { $$(sel + ' button').forEach((b) => b.classList.toggle('on', b.dataset.v === String(v))); }
 let tab = 'basic';
 
+/* Advanced: one sub menu at a time */
+let sub = 'can';
+function showSub(name) {
+    sub = name;
+    $$('#subtabs button').forEach((b) => b.classList.toggle('on', b.dataset.sub === name));
+    $$('#tab-advanced .sub').forEach((d) => { d.hidden = d.id !== 'sub-' + name; });
+}
+/* the About page (from Basic) */
+function renderAbout() {
+    $('#about-app').textContent = window.Device ? Device.appVersion() : (typeof WEB_VERSION !== 'undefined' ? WEB_VERSION : 'website');
+    $('#about-t2').textContent = linkState === 'up' && link.info ? `${cfg.t2name || 'T2 link'} \u00B7 ${link.info.fw}` : 'not connected';
+}
+
 function showTab(name) {
+    if (name !== tab) { const sc = $('#scr-settings .scroll'); if (sc) sc.scrollTop = 0; }   /* a new page starts at its top */
     tab = name;
-    $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+    $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === (name === 'about' ? 'basic' : name)));
     $$('.tab').forEach((t) => { t.hidden = t.id !== 'tab-' + name; });
-    if (name === 'basic') formBasic.render();
-    if (name === 'advanced') { formAdv.render(); formChg.render(); renderDirs(); }
+    if (name === 'basic') { formBasic.render(); renderLock(); }
+    if (name === 'advanced') { formAdv.render(); formChg.render(); formSleep.render(); renderDirs(); renderLock(); showSub(sub); }
+    if (name === 'about') renderAbout();
     if (name === 'display') { $('#set-name').value = cfg.boatName; renderCardList(); }
     if (name === 'system') renderUpdates();
     if (name === 'maps') renderNavSettings();
@@ -546,7 +648,7 @@ async function chargerTest() {
 function renderChargerTest() {
     const b = linkState === 'up' ? link.bms : null, running = !!(b && (b.ctlFlags & CTL.TEST));
     const btn = $('#btn-chgtest');
-    btn.disabled = linkState !== 'up';
+    btn.disabled = linkState !== 'up' || t2Locked();
     btn.textContent = running ? 'Stop the test' : 'Test 30 s';
     btn.classList.toggle('primary', running);
     /* what the Batrium shows: its Native 2.0 bytes, or its own charger command (Elcon profile) */
@@ -587,6 +689,9 @@ function renderSettings() {
 
 function bindSettings() {
     $$('#tabs button').forEach((b) => b.onclick = () => showTab(b.dataset.tab));
+    $$('#subtabs button').forEach((b) => b.onclick = () => showSub(b.dataset.sub));
+    $('#btn-about').onclick = () => showTab('about');
+    $('#btn-about-back').onclick = () => showTab('basic');
     const local = (sel, f) => $$(sel + ' button').forEach((b) => b.onclick = () => { f(b.dataset.v); saveCfg(); renderSettings(); });
     local('#set-pwr', (v) => { cfg.pwr = v; buildHome(); buildTiles(); });
     local('#set-spd', (v) => { cfg.spd = v; buildHome(); });
@@ -595,7 +700,13 @@ function bindSettings() {
     local('#set-adv', (v) => { cfg.advanced = v === '1'; buildTiles(); });
     local('#set-sleep', (v) => { cfg.sleepMin = +v; });
     local('#set-fit', (v) => { cfg.cardFit = v; requestAnimationFrame(layoutHome); });
-    $('#set-name').onchange = () => { cfg.boatName = $('#set-name').value.trim() || DEFAULTS.boatName; saveCfg(); toast('Boat name saved'); };
+    $('#set-name').onchange = () => {
+        cfg.boatName = $('#set-name').value.trim().slice(0, 40) || DEFAULTS.boatName;
+        saveCfg();
+        if (IN_APP && linkState === 'up') link.putLayout(layoutText()).then(() => toast('Boat name saved, also on the T2 link'))
+            .catch(() => toast('Boat name saved on this tablet'));
+        else { if (IN_APP) { cfg.layoutPending = true; saveCfg(); } toast('Boat name saved'); }
+    };
     $('#btn-svg').onclick = () => $('#svg-file').click();
     $('#svg-file').onchange = async () => {
         const f = $('#svg-file').files[0];
@@ -615,7 +726,7 @@ function bindSettings() {
     $('#btn-addnode').onclick = addNodeCard;
     $('#btn-addeff').onclick = () => {
         if (draft.some((c) => c.type === 'efficiency')) return;
-        draft.push({ type: 'efficiency', name: 'EFFICIENCY', size: 2, mark: '', show: true,
+        draft.push({ type: 'efficiency', name: 'EFFICIENCY', size: 2, mark: '', show: true, charging: false,
             fields: [{ k: 'whkm', big: 1 }, { k: 'range', big: 1 }, { k: 'tte', big: 1 }, { k: 'pow', big: 0 }, { k: 'left', big: 0 }] });
         renderCardList();
     };
@@ -630,6 +741,8 @@ function bindSettings() {
         saveCfg(); renderDirs(); toast('Saved on this tablet');
     });
     $('#btn-chgtest').onclick = chargerTest;
+    $('#btn-lock').onclick = lockSettings;
+    for (const id of ['#pin-row', '#chgtest-row']) $(id).addEventListener('click', () => { if ($(id).dataset.locked) toast(LOCK_LONG); });
     $('#btn-monreset').onclick = () => {
         if (linkState !== 'up') return toast('Not connected to the T2 link');
         link.resetPolling().then(() => toast('Polling all signals afresh')).catch((e) => toast(e.message));

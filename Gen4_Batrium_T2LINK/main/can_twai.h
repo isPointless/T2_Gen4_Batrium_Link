@@ -28,6 +28,9 @@ int             can_twai_receive(can_frame_t *f, uint32_t timeout_ms);
 
 /* Bus-off recovery and warnings. Call every ~100 ms from the CAN task. */
 void            can_twai_service(void);
+/* Listen-only still (no valid frames yet): call can_twai_service() often then, so it
+ * acknowledges soon (a lone controller repeats an unacknowledged frame back to back). */
+bool            can_twai_listening(void);
 
 /* One-line driver state. */
 void            can_twai_describe(char *buf, size_t len);

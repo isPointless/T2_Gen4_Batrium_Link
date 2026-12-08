@@ -81,6 +81,7 @@ size_t gen4_cfg_to_text(const gen4_cfg_t *c, char *buf, size_t cap)
     PUT("chgctl %u %u %u %u %u %u %u %u %u\n", c->chg_bus, c->chg_v_dv, c->chg_a_da, c->chg_low_a_da, c->chg_low_mv,
         c->chg_spoof ? 1u : 0u, c->chg_spoof_v_dv, c->chg_spoof_a_da, c->chg_on_values);
     PUT("blepin %06ld\n", (long)c->ble_passkey);
+    if (c->ble_lock) PUT("blelock 1\n");
     PUT("probe %lu\n", (unsigned long)c->probe_ms);
     PUT("ident %lu\n", (unsigned long)c->ident_tries);
     PUT("fails %lu\n", (unsigned long)c->max_fails);
@@ -126,7 +127,7 @@ static bool parse_line(gen4_cfg_t *c, char *line)
         c->sleep_on = a != 0; c->sleep_idle_s = b; return true;
     }
     if (strcmp(tok[0], "bootdelay") == 0 && nt == 2 && parse_u(tok[1], &a) && a <= 600) {
-        c->boot_delay_s = a; return true;
+        c->boot_delay_s = a > GEN4_BOOT_DELAY_MAX_S ? GEN4_BOOT_DELAY_MAX_S : a; return true;   /* older: up to 600 */
     }
     if (strcmp(tok[0], "bms") == 0 && nt == 3 && parse_u(tok[1], &a) && parse_u(tok[2], &b) &&
         a >= 20 && a <= 1000 && b <= 0x1FFFFFF8u) {
@@ -171,6 +172,9 @@ static bool parse_line(gen4_cfg_t *c, char *line)
         if (*end || strlen(tok[1]) != 6 || v > 999999) return false;
         c->ble_passkey = (int32_t)v;
         return true;
+    }
+    if (strcmp(tok[0], "blelock") == 0 && nt == 2 && parse_u(tok[1], &a) && a <= 1) {
+        c->ble_lock = a != 0; return true;
     }
     if (strcmp(tok[0], "probe") == 0 && nt == 2 && parse_u(tok[1], &a) && (a == 0 || (a >= 100 && a <= 600000))) {
         c->probe_ms = a; return true;
@@ -266,6 +270,7 @@ void gen4_cfg_apply(const gen4_cfg_t *c, gen4_bus_t *b)
     b->alive_ms = c->alive_ms;
     b->probe_ms = c->probe_ms;
     b->ident_tries = (uint8_t)c->ident_tries;
+    b->node_boot_ms = c->boot_delay_s * 1000u;
     b->max_fails = (uint8_t)c->max_fails;
     b->retry_ms = c->retry_ms;
     b->fault_list_auto = c->fault_list_auto;

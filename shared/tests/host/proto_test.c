@@ -126,6 +126,13 @@ static void build_vectors(void)
     m = vec("req_ota_end", GP_REQ_OTA_END);     m->u.req.req_id = 20;
     m = vec("req_ota_abort", GP_REQ_OTA_ABORT); m->u.req.req_id = 21;
     m = vec("req_chg_test", GP_REQ_CHG_TEST);   m->u.req.req_id = 22; m->u.req.value = 30;
+    static const uint8_t lay[7] = { '{', '"', 'v', '"', ':', '1', '}' };
+    m = vec("layout", GP_LAYOUT);
+    m->u.layout.total = 7; m->u.layout.offset = 0; m->u.layout.n = 7; m->u.layout.data = lay;
+    m = vec("req_layout_get", GP_REQ_LAYOUT_GET); m->u.req.req_id = 23;
+    m = vec("req_layout_put", GP_REQ_LAYOUT_PUT);
+    m->u.layout.req_id = 24; m->u.layout.total = 1000; m->u.layout.offset = 900; m->u.layout.n = 7; m->u.layout.data = lay;
+    m = vec("req_name", GP_REQ_NAME);           m->u.name.req_id = 25; strcpy(m->u.name.name, "Panta Rhei");
 }
 
 static void hex(const uint8_t *b, size_t n, char *out)
@@ -301,6 +308,10 @@ int main(int argc, char **argv)
         if (ok && d.type == GP_REQ_OTA_DATA)                /* data points into b */
             ok = d.u.ota.req_id == V[i].m.u.ota.req_id && d.u.ota.offset == V[i].m.u.ota.offset &&
                  d.u.ota.n == V[i].m.u.ota.n && memcmp(d.u.ota.data, V[i].m.u.ota.data, d.u.ota.n) == 0;
+        else if (ok && (d.type == GP_LAYOUT || d.type == GP_REQ_LAYOUT_PUT))
+            ok = d.u.layout.req_id == V[i].m.u.layout.req_id && d.u.layout.total == V[i].m.u.layout.total &&
+                 d.u.layout.offset == V[i].m.u.layout.offset && d.u.layout.n == V[i].m.u.layout.n &&
+                 memcmp(d.u.layout.data, V[i].m.u.layout.data, d.u.layout.n) == 0;
         else if (ok) ok = memcmp(&d, &V[i].m, sizeof(d)) == 0;
         CHECK(ok, "%s: decode differs", V[i].name);
         char h[2 * GP_MAX_MSG + 1];

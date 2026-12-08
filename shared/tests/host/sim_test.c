@@ -64,6 +64,7 @@ typedef struct {
     uint16_t pdo_ms;           /* TPDO1 (if configured) sent every ... ms; 0 = not sent */
     uint32_t t_pdo;
     uint32_t reads_606c;       /* SDO reads of the speed (0x606C) */
+    uint32_t t_starting_until; /* still starting: every SDO request is aborted until then */
 } sim_node_t;
 
 static sim_node_t sims[SIM_NODES];
@@ -88,7 +89,9 @@ static od_entry_t *od_find(sim_node_t *s, uint16_t idx, uint8_t sub, bool *idx_e
 
 static void od_set(sim_node_t *s, uint16_t idx, uint8_t sub, const void *data, uint8_t len, bool ro, bool wo)
 {
-    od_entry_t *e = &s->od[s->od_n++];
+    od_entry_t *e = NULL;
+    for (int i = 0; i < s->od_n && !e; i++) if (s->od[i].idx == idx && s->od[i].sub == sub) e = &s->od[i];   /* change it */
+    if (!e) e = &s->od[s->od_n++];
     memset(e, 0, sizeof(*e));
     e->idx = idx; e->sub = sub; e->len = len; e->ro = ro; e->wo = wo;
     memcpy(e->data, data, len);
@@ -182,6 +185,11 @@ static void sim_server(sim_node_t *s, int srv, const can_frame_t *f)
     bool idx_exists;
 
     if (ccs == 0x80) { st->mode = 0; return; }                  /* client abort */
+    if ((int32_t)(s->t_starting_until - g_now) > 0) {           /* starting: "device state" */
+        st->mode = 0;
+        abort_reply(s, srv, idx, sub, 0x08000022u);
+        return;
+    }
 
     if (ccs == 0x40) {                                          /* upload initiate */
         od_entry_t *e = od_find(s, idx, sub, &idx_exists);
@@ -736,6 +744,53 @@ static void test_reboot(void)
     monitor_remove(&N2->mon, gen4_signal_find("cb_ibat_mot"));
 }
 
+/* key off and on: the controller is silent, sends its boot-up and then aborts every SDO
+ * request for a while (still starting). It must not end up as "not a Gen4". */
+static void test_key_cycle(void)
+{
+    printf("key cycle: aborts while the controller starts, then identified\n");
+    int id2 = ev_ident[2], on2 = ev_online[2];
+    sims[1].unplugged = true;
+    run(3000);
+    CHECK(!N2->online, "key off: node 2 offline");
+    int seen0 = ev_seen[2];
+    sims[1].unplugged = false;
+    sims[1].t_starting_until = g_now + 1500;
+    sim_bootup(&sims[1]);
+    run(500);
+    CHECK(ev_seen[2] == seen0 + 1, "heard again: reported (clients show it starting up): %d", ev_seen[2] - seen0);
+    CHECK(g_bus.seen[2].id_state != GEN4_ID_OTHER, "aborts while starting: not taken for another device (state %d)",
+          g_bus.seen[2].id_state);
+    run(15000);
+    CHECK(g_bus.seen[2].id_state == GEN4_ID_GEN4 && N2->online, "identified as Gen4 and online again (state %d, online %d)",
+          g_bus.seen[2].id_state, N2->online);
+    CHECK(ev_ident[2] > id2 && ev_online[2] == on2 + 1, "online once more: %d", ev_online[2] - on2);
+
+    /* a boot-up while it is being identified: identified again afterwards */
+    sims[1].latency = 30;
+    sim_bootup(&sims[1]);
+    run(5);
+    CHECK(g_bus.seen[2].id_state == GEN4_ID_BUSY, "identifying (state %d)", g_bus.seen[2].id_state);
+    int id3 = ev_ident[2];
+    sim_bootup(&sims[1]);
+    run(3000);
+    sims[1].latency = 2;
+    CHECK(ev_ident[2] >= id3 + 2 && g_bus.seen[2].id_state == GEN4_ID_GEN4 && N2->online,
+          "boot-up during identification: identified again (%d), online %d", ev_ident[2] - id3, N2->online);
+
+    /* boot delay: after its boot-up the controller is left alone that long */
+    g_bus.node_boot_ms = 2000;
+    int id4 = ev_ident[2];
+    uint32_t r = sims[1].sdo_requests;
+    sim_bootup(&sims[1]);
+    run(1800);
+    CHECK(ev_ident[2] == id4 && sims[1].sdo_requests == r, "boot delay: nothing sent for 2 s (%u requests)",
+          (unsigned)(sims[1].sdo_requests - r));
+    run(1000);
+    CHECK(ev_ident[2] == id4 + 1 && N2->online, "then identified (%d), online %d", ev_ident[2] - id4, N2->online);
+    g_bus.node_boot_ms = 0;
+}
+
 static void test_sdo_server_2(void)
 {
     printf("SDO server 2 on node 1\n");
@@ -874,6 +929,16 @@ static void test_config(void)
           "quiet, bmswake, chglisten, sleepconn");
     CHECK(gen4_cfg_from_text(&c2, "gen4link 1\npdo 2\n") == 0 && c2.use_pdo == 1, "pdo 2 (1.3.0 mode) read as on");
     CHECK(gen4_cfg_from_text(&c2, "gen4link 1\npdo 3\n") == 1, "pdo 3 refused");
+    CHECK(!c.ble_lock && !strstr(txt, "blelock"), "no lock by default (and no line for it)");
+    CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nblelock 1\n") == 0 && c2.ble_lock, "blelock 1 read");
+    {
+        char t2[GEN4_CFG_TEXT_MAX];
+        gen4_cfg_to_text(&c2, t2, sizeof(t2));
+        CHECK(strstr(t2, "\nblelock 1\n") != NULL, "blelock written back");
+    }
+    CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nblelock 2\n") == 1, "blelock 2 refused");
+    CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nbootdelay 600\n") == 0 && c2.boot_delay_s == GEN4_BOOT_DELAY_MAX_S,
+          "bootdelay 600 (older) cut to %u", (unsigned)c2.boot_delay_s);
     CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nbmswake 5000 1\n") == 1, "bmswake range");
     skipped = gen4_cfg_from_text(&c2, "gen4link 1\nbootdelay 0\nblepin 012345\n");
     CHECK(skipped == 0 && c2.boot_delay_s == 0 && c2.ble_passkey == 12345, "bootdelay 0, passkey with leading zero: %ld",
@@ -898,6 +963,7 @@ static void test_config(void)
     /* apply: node 2 dropped, node 9 added, node 1 signals replaced, timeout set */
     gen4_cfg_from_text(&c2, "gen4link 1\ntimeout 80\nnode 1\nsig 1 rpm 40\nnode 9\nsig 9 vbat 500\n");
     gen4_cfg_apply(&c2, &g_bus);
+    g_bus.node_boot_ms = 0;          /* the tests' boot-ups: no wait (tested in test_key_cycle) */
     run(200);
     CHECK(gen4_bus_node(&g_bus, 2) == NULL && gen4_bus_node(&g_bus, 9) != NULL, "nodes replaced");
     CHECK(monitor_count(&N1->mon) == 1 && item(N1, "rpm") && item(N1, "rpm")->period_ms == 40, "node 1 signals replaced");
@@ -920,6 +986,7 @@ static void test_settings(void)
     CHECK(gen4_cfg_to_text(&c, txt, sizeof(txt)) && strstr(txt, "probe 0\n") && strstr(txt, "faultlist 0\n") &&
           strstr(txt, "node 1\nresync 1 60000\n"), "written:\n%s", txt);
     gen4_cfg_apply(&c, &g_bus);
+    g_bus.node_boot_ms = 0;          /* the tests' boot-ups: no wait (tested in test_key_cycle) */
     run(10);
     CHECK(g_bus.probe_ms == 0 && g_bus.ident_tries == 2 && g_bus.max_fails == 1 && g_bus.retry_ms == 5000 &&
           !g_bus.fault_list_auto && N1->fault_resync_ms == 60000 && N1->mon.max_fails == 1 && N1->mon.retry_ms == 5000,
@@ -956,6 +1023,7 @@ static void test_settings(void)
     gen4_cfg_defaults(&c);                          /* back to defaults, keep nodes 1 and 9 */
     gen4_cfg_from_text(&c, "gen4link 1\nnode 1\nsig 1 rpm 40\nnode 9\n");
     gen4_cfg_apply(&c, &g_bus);
+    g_bus.node_boot_ms = 0;          /* the tests' boot-ups: no wait (tested in test_key_cycle) */
     run(10);
     CHECK(g_bus.probe_ms == 2000 && g_bus.fault_list_auto && N1->fault_resync_ms == 0, "defaults restored");
 }
@@ -1053,6 +1121,21 @@ static void test_pdo(void)
     r0 = s->reads_606c;
     run(1000);
     CHECK(s->reads_606c >= r0 + 8, "polled again after the PDO stopped: %u", (unsigned)(s->reads_606c - r0));
+    /* a TPDO on a COB-ID of its own below 0x180 (as a Gen4 set up in DVT: 0x168) */
+    od_u(s, 0x1800, 1, 0x168, 4, false);
+    s->unplugged = true; run(2500);
+    s->unplugged = false; sim_bootup(s);
+    s->pdo_ms = 20;
+    run(2000);
+    CHECK(N1->online && N1->pdo.n >= 1 && N1->pdo.p[0].cob == 0x168, "TPDO on 0x168 read: cob 0x%X", (unsigned)N1->pdo.p[0].cob);
+    CHECK(monitor_view(&N1->mon, sigs, per, 3) == 0, "view again");
+    run(1000);
+    r0 = s->reads_606c;
+    run(3000);
+    CHECK(s->reads_606c == r0 && item(N1, "rpm")->value == -1234.0f, "speed from the PDO on 0x168: read %u times",
+          (unsigned)(s->reads_606c - r0));
+    s->pdo_ms = 0;
+    od_u(s, 0x1800, 1, 0x181, 4, false);
     monitor_view_end(&N1->mon);
     /* PDOs off: set-up not read, even with the PDO on the bus */
     g_bus.use_pdo = 0;
@@ -1283,6 +1366,7 @@ int main(void)
     test_emcy();
     test_one_node_offline();
     test_reboot();
+    test_key_cycle();
     test_sdo_server_2();
     test_late_answer();
     test_segmented_and_aborts();

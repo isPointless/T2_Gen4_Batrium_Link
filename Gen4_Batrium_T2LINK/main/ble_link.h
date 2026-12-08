@@ -40,6 +40,12 @@ void ble_link_scan(bool on, ble_link_mfg_fn fn);
 
 void ble_link_set_mask(uint16_t conn, uint8_t mask);
 int  ble_link_connections(void);
+/* Connections that are paired (encrypted, authenticated): only these count as a listener
+ * (no sleep while one is connected, no quiet bus); an unpaired one can't keep it awake. */
+int  ble_link_paired_connections(void);
 /* Wrong passkeys in a row, and how long new pairings are still refused (s; 0 = not). */
 void ble_link_pairing(int *fails, uint32_t *locked_s);
 const char *ble_link_name(void);
+
+/* Advertise under another name from now on (the connections stay). */
+void ble_link_rename(const char *name);

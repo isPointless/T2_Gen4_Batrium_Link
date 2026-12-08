@@ -10,6 +10,17 @@
  *   - bus-off is reported by the state-change callback; recovery is started from
  *     can_twai_service() in the CAN task.
  * Everything TWAI-specific is in this one file.
+ *
+ * Containment of the thruster bus:
+ *   - Listen-only first. The controller starts in listen-only mode: it doesn't
+ *     acknowledge, send or signal errors. Only after LISTEN_FRAMES valid frames (the bit
+ *     rate is right) does it go to normal mode. At a wrong bit rate (a mistake, or set
+ *     over BLE) it stays silent: no error flags that destroy the thrusters' frames, on
+ *     every start and wake-up. Back to listen-only when, in normal mode, it is error
+ *     passive or bus-off and hasn't received a valid frame for BACK_SILENT_MS.
+ *   - Paced. Our SDO requests are limited to about SDO_LOAD_PCT % of the bus (a token
+ *     bucket); beyond that the driver answers busy and the SDO engine waits. Whatever
+ *     clients ask for, the T2 link never fills the bus above the heartbeats' priority.
  */
 #include "gen4_safety.h"
 #include "tc_charger.h"
@@ -49,6 +60,23 @@ static volatile bool       s_bus_off_flag, s_passive_flag;
 static volatile uint32_t   s_rx_dropped;
 static uint32_t            s_bus_off_count;
 
+#define LISTEN_FRAMES   2          /* valid frames before acknowledging / sending */
+#define BACK_SILENT_MS  3000       /* error passive / bus-off this long without a frame: listen only */
+#define SDO_LOAD_PCT    20         /* our requests: at most this share of the bus (with the answers) */
+#define SDO_BITS        260        /* request + answer, 8 data bytes each, with stuffing */
+#define SDO_BURST       16         /* requests that may go at once */
+static bool                s_listen;          /* listen-only now */
+static volatile uint32_t   s_rx_valid;        /* valid frames since the start */
+static volatile uint32_t   s_t_rx;            /* last valid frame, ms (32 bits: written whole by the ISR) */
+static bool                s_want;            /* started (and not stopped): a failed restart is retried */
+static uint32_t            s_t_retry;
+static uint32_t            s_silenced;        /* times it went back to listen-only */
+static int64_t             s_tok_t;           /* token bucket: last refill, us */
+static int32_t             s_tok_milli;       /* tokens x 1000 */
+static uint32_t            s_paced;           /* requests held back by the pacing */
+
+static esp_err_t start_node(const can_twai_config_t *cfg, bool listen);
+
 /* Round up, so a 1..9 ms wait never becomes 0 ticks. */
 static TickType_t ms_to_ticks(uint32_t ms)
 {
@@ -77,6 +105,8 @@ static bool on_rx_done(twai_node_handle_t h, const twai_rx_done_event_data_t *e,
     f.dlc = rx.header.dlc > 8 ? 8 : (uint8_t)rx.header.dlc;
     if (!f.rtr) memcpy(f.data, buf, f.dlc);
 
+    s_rx_valid++;
+    s_t_rx = (uint32_t)(esp_timer_get_time() / 1000);
     BaseType_t woken = pdFALSE;
     if (xQueueSendFromISR(s_rxq, &f, &woken) != pdTRUE) s_rx_dropped++;
     return woken == pdTRUE;
@@ -118,12 +148,30 @@ static int tw_put(const can_frame_t *f)
     return CAN_IF_ERROR;                          /* bus-off, invalid state */
 }
 
-/* non-blocking: a full transmit queue is reported as busy, the core retries */
+/* one SDO request may go now (token bucket at SDO_LOAD_PCT % of the bit rate) */
+static bool pace_take(void)
+{
+    int64_t t = esp_timer_get_time();
+    int32_t per_s = (int32_t)(s_cfg.bitrate_kbit * 1000u * SDO_LOAD_PCT / 100u / SDO_BITS);   /* requests/s */
+    if (per_s < 1) per_s = 1;
+    int64_t add = (t - s_tok_t) * per_s / 1000;                  /* milli-tokens */
+    if (add > 0) {
+        s_tok_milli = (int32_t)(s_tok_milli + add > SDO_BURST * 1000 ? SDO_BURST * 1000 : s_tok_milli + add);
+        s_tok_t = t;
+    }
+    if (s_tok_milli < 1000) { s_paced++; return false; }
+    s_tok_milli -= 1000;
+    return true;
+}
+
+/* non-blocking: a full transmit queue (or listen-only, or the pacing) is reported as
+ * busy, the core retries */
 static int tw_send(void *ctx, const can_frame_t *f)
 {
     (void)ctx;
     if (!s_running) return CAN_IF_ERROR;
     if (!gen4_tx_allowed(f)) return CAN_IF_ERROR;   /* gen4_safety.h: SDO reads and listed writes only */
+    if (s_listen || !pace_take()) return CAN_IF_BUSY;
     return tw_put(f);
 }
 
@@ -131,6 +179,7 @@ int can_twai_send_charger(const can_frame_t *f)
 {
     if (!s_running) return CAN_IF_ERROR;
     if (!tc_tx_ok_charger_bus(f)) return CAN_IF_ERROR;   /* the TC command frame, nothing else */
+    if (s_listen) return CAN_IF_BUSY;
     return tw_put(f);
 }
 
@@ -179,7 +228,16 @@ esp_err_t can_twai_start(const can_twai_config_t *cfg)
     if (!s_rxq) return ESP_ERR_NO_MEM;
     if (s_running) can_twai_stop();
     if (!bitrate_ok(cfg->bitrate_kbit)) return ESP_ERR_INVALID_ARG;
+    s_rx_valid = 0;
+    s_t_rx = 0;
+    xQueueReset(s_rxq);
+    s_cfg = *cfg;
+    s_want = true;
+    return start_node(cfg, true);                 /* listen only until the bit rate proves right */
+}
 
+static esp_err_t start_node(const can_twai_config_t *cfg, bool listen)
+{
     twai_onchip_node_config_t nc;
     memset(&nc, 0, sizeof(nc));
     nc.io_cfg.tx = (gpio_num_t)cfg->tx_gpio;
@@ -190,6 +248,7 @@ esp_err_t can_twai_start(const can_twai_config_t *cfg)
     nc.fail_retry_cnt = -1;                       /* normal CAN: retransmit until acknowledged */
     nc.tx_queue_depth = TX_QUEUE_DEPTH;
     nc.flags.no_receive_rtr = 1;
+    nc.flags.enable_listen_only = listen ? 1 : 0;
 
     esp_err_t e = twai_new_node_onchip(&nc, &s_node);
     if (e != ESP_OK) { s_node = NULL; return e; }
@@ -232,20 +291,34 @@ esp_err_t can_twai_start(const can_twai_config_t *cfg)
         return e;
     }
 
-    xQueueReset(s_rxq);
     s_state = TWAI_ERROR_ACTIVE;
     s_bus_off_flag = s_passive_flag = false;
     s_tx_next = 0;
     s_cfg = *cfg;
+    s_listen = listen;
+    s_tok_t = esp_timer_get_time();
+    s_tok_milli = SDO_BURST * 1000;
     s_running = true;
-    ESP_LOGI(TAG, "TWAI started: %lu kbit/s, TX GPIO %d, RX GPIO %d, filter %s",
-             (unsigned long)cfg->bitrate_kbit, cfg->tx_gpio, cfg->rx_gpio,
-             cfg->accept_all ? "all frames" : "SDO response + EMCY of the node");
+    ESP_LOGI(TAG, "TWAI started: %lu kbit/s, %s, TX GPIO %d, RX GPIO %d, filter %s",
+             (unsigned long)cfg->bitrate_kbit, listen ? "listen only until frames arrive" : "normal",
+             cfg->tx_gpio, cfg->rx_gpio, cfg->accept_all ? "all frames" : "SDO response + EMCY of the node");
     return ESP_OK;
+}
+
+/* the node again in the other mode (frames already received stay in the queue) */
+static void switch_mode(bool listen)
+{
+    can_twai_config_t c = s_cfg;
+    s_running = false;
+    (void)twai_node_disable(s_node);
+    (void)twai_node_delete(s_node);
+    s_node = NULL;
+    if (start_node(&c, listen) != ESP_OK) ESP_LOGE(TAG, "TWAI restart failed");
 }
 
 esp_err_t can_twai_stop(void)
 {
+    s_want = false;
     if (!s_running) return ESP_OK;
     s_running = false;
     (void)twai_node_disable(s_node);
@@ -254,9 +327,40 @@ esp_err_t can_twai_stop(void)
     return e;
 }
 
+bool can_twai_listening(void) { return s_running && s_listen; }
+
 void can_twai_service(void)
 {
-    if (!s_running) return;
+    if (!s_running) {
+        /* a mode switch whose restart failed: try again (listen-only first) every second */
+        uint32_t t = (uint32_t)(esp_timer_get_time() / 1000);
+        if (s_want && !s_node && t - s_t_retry >= 1000) {
+            s_t_retry = t;
+            s_rx_valid = 0;
+            if (start_node(&s_cfg, true) == ESP_OK) ESP_LOGW(TAG, "TWAI restarted");
+        }
+        return;
+    }
+    if (s_listen) {
+        if (s_rx_valid >= LISTEN_FRAMES) {
+            ESP_LOGI(TAG, "%lu valid frames at %lu kbit/s: normal mode", (unsigned long)s_rx_valid,
+                     (unsigned long)s_cfg.bitrate_kbit);
+            switch_mode(false);
+        }
+        return;
+    }
+    if (s_state != TWAI_ERROR_ACTIVE && s_state != TWAI_ERROR_WARNING &&
+        (uint32_t)(esp_timer_get_time() / 1000) - s_t_rx > BACK_SILENT_MS) {
+        /* errors and no valid frame for a while: wrong bit rate or a broken bus. Stop
+         * acknowledging and signalling errors; normal again when frames are valid */
+        s_silenced++;
+        s_rx_valid = 0;
+        s_bus_off_flag = s_passive_flag = false;
+        ESP_LOGW(TAG, "errors and no valid frame for %d s: listen only (bit rate %lu kbit/s right?)",
+                 BACK_SILENT_MS / 1000, (unsigned long)s_cfg.bitrate_kbit);
+        switch_mode(true);
+        return;
+    }
     if (s_bus_off_flag) {
         s_bus_off_flag = false;
         s_bus_off_count++;
@@ -275,12 +379,14 @@ void can_twai_describe(char *buf, size_t len)
     twai_node_status_t st;
     twai_node_record_t rec;
     if (twai_node_get_info(s_node, &st, &rec) != ESP_OK) { snprintf(buf, len, "status unavailable"); return; }
-    const char *state = st.state == TWAI_ERROR_ACTIVE  ? "active"
+    const char *state = s_listen ? "listen-only (no valid frame yet)"
+                      : st.state == TWAI_ERROR_ACTIVE  ? "active"
                       : st.state == TWAI_ERROR_WARNING ? "warning"
                       : st.state == TWAI_ERROR_PASSIVE ? "passive" : "bus-off";
     snprintf(buf, len,
-             "%s %lu kbit/s, filter %s  TEC %u REC %u  bus-err %lu rx-dropped %lu bus-off %lu",
+             "%s %lu kbit/s, filter %s  TEC %u REC %u  bus-err %lu rx-dropped %lu bus-off %lu silenced %lu paced %lu",
              state, (unsigned long)s_cfg.bitrate_kbit, s_cfg.accept_all ? "all" : "node",
              (unsigned)st.tx_error_count, (unsigned)st.rx_error_count,
-             (unsigned long)rec.bus_err_num, (unsigned long)s_rx_dropped, (unsigned long)s_bus_off_count);
+             (unsigned long)rec.bus_err_num, (unsigned long)s_rx_dropped, (unsigned long)s_bus_off_count,
+             (unsigned long)s_silenced, (unsigned long)s_paced);
 }

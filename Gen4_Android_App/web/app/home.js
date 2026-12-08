@@ -172,14 +172,20 @@ function buildHome() {
         const defs = DEFS[c.type];
         const v = (f, cls) => `<div class="v ${cls}"><b data-f="${f.k}">--</b><i>${esc(unitText(defs[f.k].unit))}${f.k === 'sog' ? '<em class="vsign" data-sign hidden></em>' : ''}</i>` +
             `<s>${esc(defs[f.k].label)}</s>${cls === 'big' && c.type !== 'node' && f.k === 'soc' ? '<div class="socbar"><div class="socfill"></div></div>' : ''}</div>`;
-        el.innerHTML = `<div class="banner"></div><header><h2>${esc(c.name)}</h2><span class="chip"></span><span class="more">&#x203A;</span></header>` +
+        const info = c.type === 'charger' && c.fields.some((f) => ['to98', 'at98', 'full'].includes(f.k));
+        el.innerHTML = `<div class="banner"></div><header><h2>${esc(c.name)}</h2>` +
+            (info ? '<button class="info" aria-label="About the estimates">i</button>' : '') +
+            `<span class="chip"></span><span class="more">&#x203A;</span></header>` +
             `<div class="row">${big.map((f) => v(f, 'big')).join('')}` +
             (small.length ? `<div class="v small stack">${small.map((f) => `<div><b data-f="${f.k}">--</b><i>${esc(unitText(defs[f.k].unit))}</i><s>${esc(defs[f.k].label)}</s></div>`).join('')}</div>` : '') +
             `</div>` +
             (c.type === 'node' && c.bars ? `<div class="stripe"><span class="lbl">PORT</span><div class="bars port">${'<span></span>'.repeat(5)}</div>` +
                 `<div class="mid"></div><div class="bars stbd">${'<span></span>'.repeat(5)}</div><span class="lbl">STBD</span></div>` : '') +
             (c.type === 'battery' ? '<div class="chg" hidden></div>' : '');
-        el.addEventListener('click', () => openCard(i));
+        el.addEventListener('click', (e) => {
+            if (e.target.closest('button.info')) { e.stopPropagation(); ask('Charging estimates', CHG_EST_INFO, { no: false }); return; }
+            openCard(i);
+        });
         box.appendChild(el);
         const vals = {};
         el.querySelectorAll('b[data-f]').forEach((b) => { vals[b.dataset.f] = b; });

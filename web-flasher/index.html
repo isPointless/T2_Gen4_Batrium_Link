@@ -45,6 +45,14 @@
   .next { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
   footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 28px; }
   a { color: var(--accent); }
+  .lockrow { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 14px; }
+  .lockrow button { font: inherit; font-weight: 700; padding: 10px 20px; border: 0; border-radius: 999px; cursor: pointer;
+    background: var(--code-bg); color: var(--text); }
+  .lockrow button.primary { background: var(--accent); color: var(--accent-text); }
+  .lockrow button:disabled { opacity: 0.45; cursor: default; }
+  #lock-state { font-weight: 700; }
+  #lock-state.on { color: #6FD98F; } #lock-state.off { color: #FFB454; }
+  ul.locked { margin: 8px 0 0; padding-left: 20px; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -81,6 +89,29 @@
       bit rates, sleep settings), so untick it when you re-install this firmware on a T2 link you have already set up.
       Later updates don't need a computer: the Android app installs them over Bluetooth (Settings &gt; Updates).
     </div>
+  </section>
+
+  <section class="card" id="lock">
+    <h2>Settings lock (over USB only)</h2>
+    <p>Once the boat is set up, lock the settings that matter for the buses and the charger. They can then only be
+      changed with the T2 link connected to a computer, like now: not over Bluetooth, not even by someone who knows
+      the Bluetooth PIN. The app can lock them too (Settings &gt; Basic), but only this page (or the console) can
+      unlock them. Locked:</p>
+    <ul class="locked">
+      <li>the bit rates of both CAN buses, and the Batrium base address;</li>
+      <li>all charger settings (which bus it is on, charge voltage and current, low-current mode, the made-up charger
+        status for the Batrium, the charge flag values) and the charger test;</li>
+      <li>the sleep settings (a T2 link kept awake drains the boat's battery);</li>
+      <li>the Bluetooth PIN and the boat name.</li>
+    </ul>
+    <div class="lockrow">
+      <button id="lock-connect" class="primary">Connect</button>
+      <span>Lock: <span id="lock-state">not read</span></span>
+      <button id="lock-on" disabled>Lock</button>
+      <button id="lock-off" disabled>Unlock</button>
+    </div>
+    <p class="version" id="lock-msg">Needs the T2 link on USB (step 2 above) and Chrome or Edge on a computer. Close other
+      programs that use its port first.</p>
   </section>
 
   <section class="card">
@@ -129,6 +160,72 @@
       box.checked = true;
     }
   }, 150);
+  /* ------------------------------------------------------------ settings lock
+   * The T2 link's console over USB (Web Serial): "ble" prints "lock: ON..." or "lock: off...",
+   * "ble lock on|off" sets it (stored). The board isn't reset: the signals are left as opened. */
+  const lockUi = {
+    state: document.getElementById("lock-state"), msg: document.getElementById("lock-msg"),
+    connect: document.getElementById("lock-connect"), on: document.getElementById("lock-on"), off: document.getElementById("lock-off"),
+  };
+  let lockPort = null;
+  function lockShow(state, text) {
+    lockUi.state.textContent = state === true ? "ON" : state === false ? "off" : "not read";
+    lockUi.state.className = state === true ? "on" : state === false ? "off" : "";
+    lockUi.on.disabled = state !== false;
+    lockUi.off.disabled = state !== true;
+    if (text) lockUi.msg.textContent = text;
+  }
+  /* send one console command, collect what comes back for a moment, and find the lock line */
+  async function lockCommand(cmd) {
+    const enc = new TextEncoder(), dec = new TextDecoder();
+    const w = lockPort.writable.getWriter();
+    await w.write(enc.encode("\r\n" + cmd + "\r\n"));
+    w.releaseLock();
+    const r = lockPort.readable.getReader();
+    let text = "";
+    const until = Date.now() + 2500;
+    try {
+      while (Date.now() < until && !/^lock: (ON|off)/m.test(text)) {
+        const t = setTimeout(() => r.cancel().catch(() => {}), Math.max(50, until - Date.now()));
+        const { value, done } = await r.read();
+        clearTimeout(t);
+        if (done) break;
+        text += dec.decode(value, { stream: true });
+      }
+    } finally { r.releaseLock(); }
+    const m = /^lock: (ON|off)/m.exec(text);
+    if (!m) throw new Error("no answer from the T2 link (is this its port? is its firmware 1.3.6 or newer?)");
+    return m[1] === "ON";
+  }
+  async function lockRun(cmd, what) {
+    lockUi.connect.disabled = lockUi.on.disabled = lockUi.off.disabled = true;
+    try {
+      if (!lockPort) {
+        const known = (await navigator.serial.getPorts()).filter((x) => x.getInfo().usbVendorId === 0x303A);
+        lockPort = known.length === 1 ? known[0] : await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303A }] });
+        await lockPort.open({ baudRate: 115200 });
+      }
+      if (cmd) await lockCommand(cmd);
+      const on = await lockCommand("ble");
+      lockShow(on, what ? (on === (cmd === "ble lock on") ? what : "Not changed: the T2 link reports otherwise.")
+        : on ? "Locked. Unlock here to change those settings in the app." : "Not locked: every setting can be changed over Bluetooth.");
+    } catch (e) {
+      lockShow(null, e.name === "NotFoundError" ? "No port chosen." : "Failed: " + e.message);
+      if (lockPort) { try { await lockPort.close(); } catch (x) { /* closed */ } lockPort = null; }
+    } finally {
+      lockUi.connect.disabled = false;
+      if (lockPort) { try { await lockPort.close(); } catch (x) { /* closed */ } lockPort = null; }  /* free for Install */
+    }
+  }
+  if (!("serial" in navigator)) {
+    lockUi.connect.disabled = true;
+    lockUi.msg.textContent = "This browser has no Web Serial: use Chrome or Edge on a computer.";
+  } else {
+    lockUi.connect.onclick = () => lockRun(null, "");
+    lockUi.on.onclick = () => lockRun("ble lock on", "Locked: the bus and charger settings can now only be changed over USB.");
+    lockUi.off.onclick = () => lockRun("ble lock off", "Unlocked: the app can change every setting again.");
+  }
+
   fetch("manifest.json", { cache: "no-store" })
     .then((r) => r.json())
     .then((m) => { document.getElementById("version").textContent = (m.release || "") + " · firmware " + m.version; })

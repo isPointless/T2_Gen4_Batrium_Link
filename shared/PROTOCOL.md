@@ -100,6 +100,10 @@ Send one request at a time, and wait for its `RESULT` (5 s is a safe timeout).
 
 - **Saving:** every change (NODE_ADD … RESYNC, except MON_RESET) is saved to flash before
   `RESULT`.
+- **Flash budget:** requests that write the flash (node and signal changes, RESYNC, a SET
+  that changes a value, the last part of LAYOUT_PUT, NAME) may come 30 at once, then one
+  per 20 s; beyond that BUSY (6), "too many changes", and nothing is changed. This keeps
+  a client that floods changes from wearing out the flash.
 - **Other clients:** after a change, all clients get `EVENT config`, so they can reload.
 - **Signals** are identified by their index in the CATALOG of the device you're connected
   to. Use the `key` to match signals across devices or firmware versions.
@@ -149,6 +153,7 @@ Send one request at a time, and wait for its `RESULT` (5 s is a safe timeout).
 | 3 | ready | the boot delay is over: identification and polling start |
 | 4 | sleep | the device goes to deep sleep: the connection will drop |
 | 5 | config | the configuration changed (any client or the console): reload SELECTION / SETTINGS |
+| 6 | layout | a new display layout was stored (since 1.3.6): reload it with LAYOUT_GET |
 
 **Status** (`RESULT`):
 
@@ -174,7 +179,7 @@ Send one request at a time, and wait for its `RESULT` (5 s is a safe timeout).
 | FAULTS | a node's active-fault set changed | `0x02` |
 | EMCY | a fault was set / cleared on the bus (any node) | `0x02` |
 | NODE | a node was heard for the first time, identified, or went online / offline | `0x04` |
-| EVENT | see above | `0x04` |
+| EVENT | see above; kind 6 (since 1.3.6): a new display layout was stored | `0x04` |
 | BMS | battery state: at most 4 per second when it changes, and every 2 s | `0x08` |
 
 All classes are on after connecting. A display that only shows values can send
@@ -211,7 +216,7 @@ The same settings as the console, with the same ranges. Each is saved at once.
 | 8 | faultlist | 1 | 0–1 | read the fault list (0x5300) when a node comes online; 0 = nothing is ever written to a controller |
 | 9 | sleep | 1 | 0–1 | deep sleep when the bus is silent |
 | 10 | sleepidle | 60 | 5–86400 | seconds of a silent bus before deep sleep |
-| 11 | bootdelay | 10 | 0–600 | seconds after a start or wake-up during which the device only listens |
+| 11 | bootdelay | 10 | 0–30 | seconds after a start or wake-up during which the device only listens; also the wait after a controller's boot-up message before it is identified (since 1.3.6; was 0–600) |
 | 12 | bmskbit | 500 | 125, 250, 500, 1000 | battery CAN bus (CAN A) bit rate; the device restarts (status 9) |
 | 13 | bmsbase | 0 | 0, 1–0x1FFFFFF8 | Batrium base address; 0 = detect it; the device restarts (status 9) |
 | 14 | quiet | 1 | 0–1 | send nothing on the thruster bus while no client (BLE, USB console) listens |
@@ -230,6 +235,7 @@ The same settings as the console, with the same ranges. Each is saved at once.
 | 31 | spoofv | 0 | 0, 1–10000 | its voltage, 0.1 V; 0 = the shunt's voltage |
 | 32 | spoofa | 10 | 1–3000 | its current, 0.1 A |
 | 33 | chgon | 5 | 1–255 | the Batrium charge flag values meaning "charging on", bit n = value n (5: values 0 and 2) |
+| 34 | blelock | 0 | 0–1 | hardware settings locked (since 1.3.6): CAN bit rates, Batrium base address, charger settings 25–33, the spoof test (0x97), the sleep settings (9, 10, 15, 16, 18, 19), the PIN (20) and NAME (0x9A) give BUSY (6) "locked". A client can set 1; 0 only over USB (console, web flasher) |
 | 20 | blepin | 654321 | 0–999999 | BLE pairing passkey (6 digits; always required); the device restarts (status 9) and forgets all pairings |
 
 A client can only read and change the passkey once it is connected and paired. The clients
@@ -331,3 +337,32 @@ status (settings 31–32) goes to the Batrium on CAN A every second, to see whet
 heard on either bus, whatever the charger bus setting or the Batrium's flags (also a Batrium in
 its Elcon profile); it ends early when a charger is heard. Otherwise BUSY (6) with the reason as
 the result's text.
+
+## Display layout and boat name (since 1.3.6)
+
+The display's cards are stored on the device, so every client that connects shows the
+same. The device keeps them as text (JSON) and only checks their form; the clients check
+the content.
+
+| Code | Name | Payload | Answer |
+|---|---|---|---|
+| `0x98` | LAYOUT_GET | – | LAYOUT × n (none: nothing stored) |
+| `0x99` | LAYOUT_PUT | u16 total, u16 offset, u16 n, n bytes (n ≤ 900) | – (parts in order, offset 0 first; total 0 deletes) |
+| `0x9A` | NAME | str boat name | – (advertised as `Gen4Link_<name>` at once; empty: `Gen4Link-XXXX`) |
+| `0x0C` | LAYOUT (device message) | u16 total, u16 offset, u16 n, n bytes | |
+
+- **Limits:** at most 3072 bytes; printable text that starts with `{` and ends with `}`;
+  otherwise RANGE (5) with the reason as text. The flash is written only when the layout
+  changed, at most once a second (BUSY, 6, otherwise), and only while enough of it stays
+  free for the pairings and settings (STORAGE, 7, otherwise).
+- **Event:** when a layout is stored, every client gets `EVENT` kind 6 (layout) and loads it.
+- **Name:** 0–20 of A–Z a–z 0–9 space - _ (no space at either end).
+- **Who changes it:** any paired client can; the Android app does (Display tab, and the
+  name with the PIN), the website only reads it.
+- **Older devices** answer BAD_REQUEST (1).
+
+The app's layout (version 1):
+`{"v":1,"boatName":"…","cards":[{"type":"node","id":1,"name":"BOW THRUSTER","size":1,"mark":"…","bars":true,"invert":false,"fields":[{"k":"rpm","big":1,"ms":200},…]},…]}`.
+Card types `node`, `battery`, `charger`, `efficiency`; at most 3 node cards; field keys as in
+the app (`NF`, `BF`, `CF`, `EF` in `app/base.js`).
+

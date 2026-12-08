@@ -51,10 +51,17 @@ def find_pio():
 
 
 def release_version():
-    """The pushed tag in CI (v1.3.0), else the VERSION file plus "development build"."""
-    if os.environ.get("GITHUB_REF_TYPE") == "tag" and os.environ.get("GITHUB_REF_NAME"):
-        return os.environ["GITHUB_REF_NAME"]
-    return "v" + (ROOT / "VERSION").read_text().strip() + " (development build)"
+    """v<VERSION> when the release tag v<VERSION> exists and the firmware and app sources
+    are unchanged since it (only tools or docs changed: the same firmware as the release);
+    else the VERSION file plus "development build"."""
+    ver = "v" + (ROOT / "VERSION").read_text().strip()
+    sources = ["VERSION", "Gen4_Batrium_T2LINK", "shared", "Gen4_Android_App"]
+    try:
+        same = subprocess.run(["git", "diff", "--quiet", ver, "--"] + sources, cwd=ROOT).returncode == 0
+        clean = subprocess.run(["git", "diff", "--quiet", "HEAD", "--"] + sources, cwd=ROOT).returncode == 0
+    except OSError:
+        same = clean = False
+    return ver if same and clean else ver + " (development build)"
 
 
 def main():

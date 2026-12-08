@@ -1,14 +1,13 @@
 # Website on GitHub Pages: the T2 link's browser flasher (web-flasher/) and the boat
 # display's website version (web-flasher/app/, view only over Web Bluetooth).
-# Runs when a release tag (v1.2.3) is pushed, and by hand (Actions -> Run workflow).
+# Runs by hand (Actions -> Run workflow) on main; tools/release.sh --publish starts it after a
+# release. Not on the tag push: the github-pages environment only deploys from main.
 # One-time setup in the repository: Settings -> Pages -> Source: "GitHub Actions".
 # The Android app (.apk) is not built here: it needs the private signing key
 # (tools/release.sh builds and publishes it).
 name: Website (flasher and display)
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -25,6 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7      # v6+: SHA-256 repositories (this one is)
+        with:
+          fetch-depth: 0               # the tags: a released commit is labelled with its version
 
       - uses: actions/setup-python@v5
         with:

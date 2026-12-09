@@ -92,6 +92,8 @@ const EF = {
     left:  { label: 'Energy left', unit: 'kWh' },
 };
 const DEFS = { node: NF, battery: BF, charger: CF, efficiency: EF };
+/* efficiency card: energy per distance averaged over about this many seconds (avgS) */
+const EFF_TAUS = [10, 15, 20, 30, 45, 60, 90, 120], EFF_TAU_DEF = 60;
 /* poll periods offered; the T2 link polls nothing faster than 200 ms for an app */
 const RATES = [200, 500, 1000, 2000, 5000];
 /* the bars under a card (and arrows in the drawing): thrust direction from the demand */
@@ -111,7 +113,7 @@ const DEFAULT_CARDS = () => [
                { k: 'v', big: 0 }, { k: 'maxa', big: 0 }, { k: 's12', big: 0 }, { k: 'v12', big: 0 }, { k: 'a12', big: 0 }] },
     { type: 'battery', name: 'BATTERY', size: 2, mark: 'accus', show: true,
       fields: [{ k: 'soc', big: 1 }, { k: 'power', big: 1 }, { k: 'out', big: 1 }, { k: 'v', big: 0 }, { k: 'tmax', big: 0 }] },
-    { type: 'efficiency', name: 'EFFICIENCY', size: 1, mark: '', show: true, charging: false,
+    { type: 'efficiency', name: 'EFFICIENCY', size: 1, mark: '', show: true, charging: false, avgS: EFF_TAU_DEF,
       fields: [{ k: 'whkm', big: 1 }, { k: 'range', big: 1 }, { k: 'tte', big: 1 }, { k: 'pow', big: 0 }, { k: 'left', big: 0 }] },
 ];
 const DEFAULTS = { boatName: 'GEN4 BOAT', pwr: 'kW', spd: 'kmh', gps: true, brightness: -1, t2addr: '', t2name: '', advanced: false,

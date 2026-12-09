@@ -8,6 +8,7 @@
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_partition.h"
 #include "esp_timer.h"
 #include "nvs.h"
 #include "app.h"
@@ -30,11 +31,23 @@ static uint8_t fail(char *why, size_t n, const char *text)
     return GP_E_UPDATE;
 }
 
+/* An image that was refused or left half-way must not stay bootable: the bootloader checks
+ * only its hash, not its signature, and boots this slot on a rollback (the running firmware
+ * fails in its first 30 s). Erasing its first sector makes it no image at all. The slot's
+ * previous firmware was already overwritten by the update. */
+static void wipe(void)
+{
+    if (!s_part) return;
+    esp_err_t e = esp_partition_erase_range(s_part, 0, 4096);
+    if (e != ESP_OK) ESP_LOGE(TAG, "refused image in %s not erased: %s", s_part->label, esp_err_to_name(e));
+}
+
 void ota_abort(void)
 {
     if (!s_active) return;
     esp_ota_abort(s_h);
     s_active = false;
+    if (s_next) wipe();
     ESP_LOGW(TAG, "update aborted at %lu of %lu bytes", (unsigned long)s_next, (unsigned long)s_size);
 }
 
@@ -169,24 +182,24 @@ uint8_t ota_end(uint16_t conn, char *why, size_t n)
     if (s_next != s_size) { ota_abort(); return fail(why, n, "image incomplete"); }
     s_active = false;
     esp_err_t e = esp_ota_end(s_h);                      /* checks format, checksum, SHA-256 */
-    if (e != ESP_OK) return fail(why, n, e == ESP_ERR_OTA_VALIDATE_FAILED
-                                 ? "refused: wrong or no signature" : esp_err_to_name(e));
+    if (e != ESP_OK) { wipe(); return fail(why, n, e == ESP_ERR_OTA_VALIDATE_FAILED
+                                            ? "refused: wrong or no signature" : esp_err_to_name(e)); }
     esp_app_desc_t d;
-    if (esp_ota_get_partition_description(s_part, &d) != ESP_OK) return fail(why, n, "no app description");
+    if (esp_ota_get_partition_description(s_part, &d) != ESP_OK) { wipe(); return fail(why, n, "no app description"); }
     const esp_app_desc_t *me = esp_app_get_description();
-    if (strncmp(d.project_name, me->project_name, sizeof(d.project_name)) != 0)
-        return fail(why, n, "not T2 link firmware");
-    if (locked_downgrade(d.version)) return fail(why, n, LOCKED_TEXT);
+    if (strncmp(d.project_name, me->project_name, sizeof(d.project_name)) != 0) { wipe(); return fail(why, n, "not T2 link firmware"); }
+    if (locked_downgrade(d.version)) { wipe(); return fail(why, n, LOCKED_TEXT); }
     uint32_t high, floor, nv = ver_pack(d.version);
     floor_get(&high, &floor);
     if (floor && nv < floor) {
         char t[16], m[64];
         ver_text(floor, t, sizeof(t));
         snprintf(m, sizeof(m), "refused: older than %s (rollback limit)", t);   /* fits GP_STR_MAX */
+        wipe();
         return fail(why, n, m);
     }
     e = esp_ota_set_boot_partition(s_part);
-    if (e != ESP_OK) return fail(why, n, esp_err_to_name(e));
+    if (e != ESP_OK) { wipe(); return fail(why, n, esp_err_to_name(e)); }
     ESP_LOGI(TAG, "update to %s done in %lld s; restarting", d.version, (esp_timer_get_time() - s_t0) / 1000000);
     if (why && n) snprintf(why, n, "version %s, restarting", d.version);
     return GP_OK_RESTARTING;

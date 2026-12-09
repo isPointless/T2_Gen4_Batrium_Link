@@ -108,10 +108,19 @@ const CHG_EST_INFO = 'Time to 98 %: from the battery\u2019s state of charge and 
     'has no estimate: its battery\u2019s state of charge isn\u2019t known.';
 
 /* ---- efficiency: power from the battery's shunt (Batrium) when there is one, else the
- * thrusters' battery power; speed from the GPS. Energy per distance is smoothed (about a
- * minute); at standstill the average of earlier runs (kept on the tablet) is used for the
- * range. Energy left: the Batrium's remaining Ah x voltage. */
-const eff = { whkm: null, t: 0, hist: stored('effHist', { wh: 0, m: 0 }) };
+ * thrusters' battery power; speed from the GPS (a fix less than 5 s old). Moving: above
+ * 0.6 m/s, stopped again below 0.4 m/s (so it doesn't flip near the edge). Each moving run
+ * starts afresh: energy per distance is the mean of the run so far, then a moving average
+ * over the card's time constant (avgS, 10-120 s; 60 s: the last minute weighs about 63 %);
+ * it is shown once the run has that much data (at most 30 s). Otherwise (stopped, no fresh
+ * GPS fix, the start of a run) the average of earlier runs (kept on the tablet) is shown,
+ * marked (avg). Energy left: the Batrium's remaining Ah x voltage. */
+const EFF_GO = 0.6, EFF_STOP = 0.4, EFF_WARM = 30;                 /* m/s, m/s, s */
+function effTau() {
+    const c = cfg.cards.find((x) => x.type === 'efficiency');
+    return c && EFF_TAUS.includes(c.avgS) ? c.avgS : EFF_TAU_DEF;
+}
+const eff = { whkm: null, t: 0, run: 0, moving: false, hist: stored('effHist', { wh: 0, m: 0 }) };
 if (!(eff.hist.wh >= 0 && eff.hist.m >= 0)) eff.hist = { wh: 0, m: 0 };
 function usedPower() {
     const b = linkState === 'up' && link && link.bms;
@@ -130,26 +139,29 @@ function energyLeftWh() {
 function effTick() {
     const now = Date.now(), dt = eff.t ? (now - eff.t) / 1000 : 0;
     eff.t = now;
-    const p = usedPower(), g = gpsSpeed();
-    const mps = g && g.fresh && gps.fix ? gps.fix.speed : null;
-    if (!p || mps === null || dt <= 0 || dt > 5) return;
-    if (mps > 0.5 && p.w > 0) {
-        const whPerM = p.w / mps / 3600, a = Math.min(1, dt / 60);
-        eff.whkm = eff.whkm === null ? whPerM * 1000 : eff.whkm + a * (whPerM * 1000 - eff.whkm);
-        eff.hist.wh += p.w * dt / 3600; eff.hist.m += mps * dt;
-        if (eff.hist.m > 500000) { eff.hist.wh /= 2; eff.hist.m /= 2; }     /* the last few hundred km count */
-        if ((effTick.n = (effTick.n || 0) + 1) % 30 === 0) localStorage.setItem('effHist', JSON.stringify(eff.hist));
-    }
+    const g = gpsSpeed(), mps = g && g.fresh ? gps.fix.speed : null;
+    eff.moving = mps !== null && (mps > EFF_GO || (eff.moving && mps >= EFF_STOP));
+    if (!eff.moving) { eff.whkm = null; eff.run = 0; return; }        /* the next run starts afresh */
+    const p = usedPower();
+    if (!p || p.w <= 0 || dt <= 0 || dt > 5) return;
+    eff.run += dt;
+    const whkm = p.w / mps / 3.6, a = Math.min(1, dt / Math.min(effTau(), eff.run));
+    eff.whkm = eff.whkm === null ? whkm : eff.whkm + a * (whkm - eff.whkm);
+    eff.hist.wh += p.w * dt / 3600; eff.hist.m += mps * dt;
+    if (eff.hist.m > 500000) { eff.hist.wh /= 2; eff.hist.m /= 2; }     /* the last few hundred km count */
+    if ((effTick.n = (effTick.n || 0) + 1) % 30 === 0) localStorage.setItem('effHist', JSON.stringify(eff.hist));
 }
+/** { text, fresh, avg }: avg when energy per distance (and so the range) is the average of earlier runs */
 function effValue(k) {
     const p = usedPower(), left = energyLeftWh();
     const typical = eff.hist.m > 2000 ? eff.hist.wh / eff.hist.m * 1000 : null;
-    const whkm = eff.whkm !== null && gps.fix && gps.fix.speed > 0.5 ? eff.whkm : typical;
+    const live = eff.moving && eff.whkm !== null && eff.run >= Math.min(EFF_WARM, effTau());
+    const whkm = live ? eff.whkm : typical;
     const perUnit = cfg.spd === 'kn' ? 1.852 : 1;                    /* Wh per NM, NM */
-    const T = (ok, f) => ({ text: ok ? f() : '--', fresh: !!ok });
+    const T = (ok, f, avg) => ({ text: ok ? f() : '--', fresh: !!ok, avg: !!(ok && avg) });
     switch (k) {
-    case 'whkm': return T(whkm, () => (whkm * perUnit).toFixed(0));
-    case 'range': return T(whkm && left, () => (left / whkm / perUnit).toFixed(left / whkm / perUnit < 10 ? 1 : 0));
+    case 'whkm': return T(whkm, () => (whkm * perUnit).toFixed(0), !live);
+    case 'range': return T(whkm && left, () => (left / whkm / perUnit).toFixed(left / whkm / perUnit < 10 ? 1 : 0), !live);
     case 'tte': {
         if (!left || !p || p.w < 30) return T(false);
         const min = Math.round(left / p.w * 60);

@@ -34,12 +34,15 @@ function buildMapCards() {
         const el = document.createElement('div');
         el.className = 'mcard';
         el.innerHTML = `<h3>${esc(c.name)}</h3><div class="mv">` + big.map((f) =>
-            `<span><b data-f="${f.k}">--</b><i>${esc(unitText(defs[f.k].unit))}</i></span>`).join('') + '</div>';
+            `<span><b data-f="${f.k}">--</b><i>${esc(unitText(defs[f.k].unit))}` +
+            `${c.type === 'efficiency' && ['whkm', 'range'].includes(f.k) ? `<em class="avg" data-avg="${f.k}" hidden>(avg)</em>` : ''}</i></span>`).join('') + '</div>';
         el.onclick = () => openCard(i);
         box.appendChild(el);
         const vals = {};
         el.querySelectorAll('b[data-f]').forEach((b) => { vals[b.dataset.f] = b; });
-        return { el, vals, key: vis.join() };
+        const avgs = {};
+        el.querySelectorAll('em[data-avg]').forEach((e) => { avgs[e.dataset.avg] = e; });
+        return { el, vals, avgs, key: vis.join() };
     });
 }
 
@@ -54,6 +57,8 @@ function renderMap() {
         for (const [k, b] of Object.entries(mc.vals)) {
             const r = c.type === 'node' ? nodeValue(c, k) : c.type === 'battery' ? batValue(k) : c.type === 'efficiency' ? effValue(k) : chgValue(k);
             setB(b, r.text, r.fresh);
+            const a = mc.avgs[k];
+            if (a && a.hidden === r.avg) a.hidden = !r.avg;
         }
     });
     const g = gpsSpeed();

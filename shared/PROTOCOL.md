@@ -33,8 +33,9 @@ Both codecs are tested against the same golden vectors ([`clients/js/test/vector
   answers to requests.
 - **Passkey:** writing requests always needs pairing: LE Secure Connections, MITM,
   bonded. The client enters the 6-digit passkey (setting `blepin`, default 654321; it
-  can't be switched off: 0 means passkey 000000). Events are only sent to paired
-  connections. A connection that isn't paired within 60 s is closed, and when all 3
+  can't be switched off: 0 means passkey 000000). Events and answers are only sent to
+  paired connections, checked for every fragment (since 1.3.8: a client that leaves frees
+  its connection handle for the next connection, which may not be paired). A connection that isn't paired within 60 s is closed, and when all 3
   connections are taken, the oldest unpaired one is closed to make room.
 - **MTU:** the device prefers 247. Fragments make any MTU work, including the default 23.
 
@@ -290,7 +291,9 @@ A client sends a new firmware image (the `firmware.bin` of a build) in order:
      not have the lock and would undo it. Newer firmware is accepted.
 
 `OTA_ABORT`, or the client disconnecting, ends an update. Only one client at a time can
-update.
+update. Since 1.3.8 an image that is refused, or an update ended after its first data, is
+erased (its first sector), so that a fall-back can't start it. The slot's previous firmware
+is overwritten from the first OTA_DATA on.
 
 **Falling back:** a new firmware that doesn't confirm itself (it does so after running
 30 s) is replaced by the previous one at the next start.
@@ -368,5 +371,11 @@ the content.
 The app's layout (version 1):
 `{"v":1,"boatName":"…","cards":[{"type":"node","id":1,"name":"BOW THRUSTER","size":1,"mark":"…","bars":true,"invert":false,"fields":[{"k":"rpm","big":1,"ms":200},…]},…]}`.
 Card types `node`, `battery`, `charger`, `efficiency`; at most 3 node cards; field keys as in
-the app (`NF`, `BF`, `CF`, `EF` in `app/base.js`).
+the app (`NF`, `BF`, `CF`, `EF` in `app/base.js`). The efficiency card also has `"charging"`
+(shown while charging) and `"avgS"` (energy per distance averaged over 10, 15, 20, 30, 45,
+60, 90 or 120 s; other values mean 60).
+
+**App (since 1.3.8):** a layout the T2 link didn't store (busy, another client sending, the
+connection gone) stays pending on the tablet: it is sent again after 5 s, 10 s, ... (at most
+every minute) and on connecting, and the T2 link's older one doesn't replace it meanwhile.
 

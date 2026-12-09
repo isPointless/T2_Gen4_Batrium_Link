@@ -85,7 +85,7 @@ function cleanLayout(o) {
             x.show = c.show !== false;
         }
         if (c.type === 'charger') { x.v12 = 1; if (c.est) x.est = 1; }
-        if (c.type === 'efficiency') x.charging = !!c.charging;
+        if (c.type === 'efficiency') { x.charging = !!c.charging; x.avgS = EFF_TAUS.includes(c.avgS) ? c.avgS : EFF_TAU_DEF; }
         if (!Array.isArray(c.fields) || c.fields.length > 16) return null;
         x.fields = [];
         for (const f of c.fields) {
@@ -118,21 +118,44 @@ function useCachedLayout() {
     const o = cleanLayout(Object.assign({ v: LAYOUT_V }, stored(layoutKey(), null)));
     if (o) applyLayout(o);
 }
+/** This tablet's layout to the T2 link (app only). Pending until the T2 link has it: a
+ *  change isn't lost when storing fails (busy, a moment after the last one, another tablet
+ *  sending at the same time, the connection gone). It is sent again after 5 s, 10 s, ...
+ *  (at most every minute) and on connecting, and the T2 link's older layout doesn't replace
+ *  it meanwhile. Not pending any more on a T2 link before 1.3.6 (no layouts). Throws as
+ *  putLayout does. */
+async function pushLayout(l) {
+    cfg.layoutPending = true;
+    saveCfg();
+    try {
+        await l.putLayout(layoutText());
+        cfg.layoutPending = false;
+        pushLayout.n = 0;
+        saveCfg();
+    } catch (e) {
+        if (e && e.status === STATUS.BAD_REQUEST) { cfg.layoutPending = false; saveCfg(); }
+        else {
+            pushLayout.n = (pushLayout.n || 0) + 1;
+            clearTimeout(pushLayout.t);
+            pushLayout.t = setTimeout(() => { if (cfg.layoutPending && l === link && linkState === 'up') syncLayout(l); },
+                Math.min(60000, 5000 * pushLayout.n));
+        }
+        throw e;
+    }
+}
 let layoutBusy = false;
 async function syncLayout(l) {
     if (layoutBusy) return;
     layoutBusy = true;
     try {
-        if (IN_APP && cfg.layoutPending) {                 /* changed here while not connected: this one wins */
-            await l.putLayout(layoutText()).catch((e) => console.log('layout not stored: ' + e.message));
-            cfg.layoutPending = false;
-            saveCfg();
+        if (IN_APP && cfg.layoutPending) {                 /* changed here, not stored there yet: this one wins */
+            await pushLayout(l).catch((e) => console.log('layout not stored: ' + e.message));
             return;
         }
         const text = await l.getLayout();
         if (l !== link) return;
         if (text === null) {                               /* none stored (or a T2 link before 1.3.6) */
-            if (IN_APP) await l.putLayout(layoutText()).then(() => toast('Display stored on the T2 link'))
+            if (IN_APP) await pushLayout(l).then(() => toast('Display stored on the T2 link'))
                 .catch((e) => console.log('layout not stored: ' + e.message));
             return;
         }

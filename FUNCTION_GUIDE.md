@@ -781,10 +781,14 @@ controller's fault list.
   brightness and the app lets go of the T2 link, so that the T2 can sleep too. Every 90 s
   it looks whether the T2 is up with something going on; then, or at a touch, it wakes.
 - **Efficiency card** (Display → + Add an efficiency card): energy per distance (Wh/km or
-  Wh/NM; smoothed over about a minute; at standstill the average of earlier runs, kept on
-  the tablet), range, time until empty, power used, energy left. Power comes from the
+  Wh/NM), range, time until empty, power used, energy left. Power comes from the
   Batrium's shunt when there is one (else the thrusters), speed from the GPS, energy left
-  from the Batrium's remaining Ah × voltage. Hidden while charging, unless its "While
+  from the Batrium's remaining Ah × voltage. Energy per distance (and so the range) is the
+  current run's while moving (above 0.6 m/s; stopped again below 0.4 m/s, with a GPS fix
+  under 5 s old): a moving average over the card's "averaged over" time (10–120 s,
+  default 60 s), shown once the run has that much data (at most 30 s). Otherwise, when
+  stopped, without a GPS fix or at the start of a run, it is the average of earlier runs
+  (kept on the tablet), marked **(avg)**. Hidden while charging, unless its "While
   charging" is set to Shown.
 - **12 V charger** (Victron Blue Smart): on the charger card (state, V, A) and in the battery
   details. Its Instant Readout key goes under Advanced (one field, saved as four T2

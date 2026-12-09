@@ -350,7 +350,10 @@ function renderCardList() {
             ids.map((x) => `<option${x === c.mark ? ' selected' : ''}>${esc(x)}</option>`).join('') +
             (c.mark && !ids.includes(c.mark) ? `<option selected>${esc(c.mark)}</option>` : '') + `</select></label>` +
             (isNode ? `<label>Direction bars ${seg('bars', i, c.bars ? 1 : 0, [[1, 'On'], [0, 'Off']])}</label>` : '') +
-            (c.type === 'efficiency' ? `<label>While charging ${seg('charging', i, c.charging ? 1 : 0, [[1, 'Shown'], [0, 'Hidden']])}</label>` : '') +
+            (c.type === 'efficiency' ? `<label>While charging ${seg('charging', i, c.charging ? 1 : 0, [[1, 'Shown'], [0, 'Hidden']])}</label>` +
+                `<label>Energy per distance averaged over <select data-act="avgs" data-i="${i}">` +
+                EFF_TAUS.map((s) => `<option value="${s}"${s === (EFF_TAUS.includes(c.avgS) ? c.avgS : EFF_TAU_DEF) ? ' selected' : ''}>${s} s</option>`).join('') +
+                `</select></label>` : '') +
             `</div><table>` +
             c.fields.map((f, j) => `<tr><td>${esc(defs[f.k].label)} <span class="note">${esc(unitText(defs[f.k].unit))}</span></td>` +
                 `<td>${seg('big', i, f.big ? 1 : 0, [[1, 'Big'], [0, 'Small']], ` data-j="${j}"`)}</td>` +
@@ -400,6 +403,7 @@ function cardEdit(e, kind) {
     case 'del': draft.splice(i, 1); break;
     case 'show': c.show = v === '1'; break;
     case 'charging': c.charging = v === '1'; break;
+    case 'avgs': c.avgS = +v; break;
     case 'id': c.id = +v; break;
     case 'size': c.size = +v; break;
     case 'mark': c.mark = v; break;
@@ -442,8 +446,10 @@ async function saveDisplay() {
     }
     msg.textContent = 'Saved on this tablet; telling the T2 link…';
     const res = [];
-    try { await link.putLayout(layoutText()); res.push('display stored on the T2 link ✓'); }
-    catch (e) { if (e.status !== STATUS.BAD_REQUEST) res.push('display: ✗ ' + e.message); }     /* BAD_REQUEST: before 1.3.6 */
+    try { await pushLayout(link); res.push('display stored on the T2 link ✓'); }
+    catch (e) {                                                  /* BAD_REQUEST: before 1.3.6 */
+        if (e.status !== STATUS.BAD_REQUEST) res.push('display: ✗ ' + e.message + (cfg.layoutPending ? ' (sent again shortly)' : ''));
+    }
     cacheLayout();
     res.push(...await syncNodes(before));
     msg.textContent = res.length ? res.join(' \u00B7 ') : 'Saved. The T2 link already has these controllers ✓';
@@ -704,8 +710,8 @@ function bindSettings() {
     $('#set-name').onchange = () => {
         cfg.boatName = $('#set-name').value.trim().slice(0, 40) || DEFAULTS.boatName;
         saveCfg();
-        if (IN_APP && linkState === 'up') link.putLayout(layoutText()).then(() => toast('Boat name saved, also on the T2 link'))
-            .catch(() => toast('Boat name saved on this tablet'));
+        if (IN_APP && linkState === 'up') pushLayout(link).then(() => toast('Boat name saved, also on the T2 link'))
+            .catch(() => toast(cfg.layoutPending ? 'Boat name saved; the T2 link gets it shortly' : 'Boat name saved on this tablet'));
         else { if (IN_APP) { cfg.layoutPending = true; saveCfg(); } toast('Boat name saved'); }
     };
     $('#btn-svg').onclick = () => $('#svg-file').click();
@@ -727,7 +733,7 @@ function bindSettings() {
     $('#btn-addnode').onclick = addNodeCard;
     $('#btn-addeff').onclick = () => {
         if (draft.some((c) => c.type === 'efficiency')) return;
-        draft.push({ type: 'efficiency', name: 'EFFICIENCY', size: 2, mark: '', show: true, charging: false,
+        draft.push({ type: 'efficiency', name: 'EFFICIENCY', size: 2, mark: '', show: true, charging: false, avgS: EFF_TAU_DEF,
             fields: [{ k: 'whkm', big: 1 }, { k: 'range', big: 1 }, { k: 'tte', big: 1 }, { k: 'pow', big: 0 }, { k: 'left', big: 0 }] });
         renderCardList();
     };

@@ -170,14 +170,16 @@ function buildHome() {
         el.className = `card size-${c.size || 2}`;
         const big = c.fields.filter((f) => f.big), small = c.fields.filter((f) => !f.big);
         const defs = DEFS[c.type];
-        const v = (f, cls) => `<div class="v ${cls}"><b data-f="${f.k}">--</b><i>${esc(unitText(defs[f.k].unit))}${f.k === 'sog' ? '<em class="vsign" data-sign hidden></em>' : ''}</i>` +
+        /* efficiency: energy per distance and range may be the average of earlier runs */
+        const avg = (f) => (c.type === 'efficiency' && ['whkm', 'range'].includes(f.k) ? `<em class="avg" data-avg="${f.k}" hidden>(avg)</em>` : '');
+        const v = (f, cls) => `<div class="v ${cls}"><b data-f="${f.k}">--</b><i>${esc(unitText(defs[f.k].unit))}${avg(f)}${f.k === 'sog' ? '<em class="vsign" data-sign hidden></em>' : ''}</i>` +
             `<s>${esc(defs[f.k].label)}</s>${cls === 'big' && c.type !== 'node' && f.k === 'soc' ? '<div class="socbar"><div class="socfill"></div></div>' : ''}</div>`;
         const info = c.type === 'charger' && c.fields.some((f) => ['to98', 'at98', 'full'].includes(f.k));
         el.innerHTML = `<div class="banner"></div><header><h2>${esc(c.name)}</h2>` +
             (info ? '<button class="info" aria-label="About the estimates">i</button>' : '') +
             `<span class="chip"></span><span class="more">&#x203A;</span></header>` +
             `<div class="row">${big.map((f) => v(f, 'big')).join('')}` +
-            (small.length ? `<div class="v small stack">${small.map((f) => `<div><b data-f="${f.k}">--</b><i>${esc(unitText(defs[f.k].unit))}</i><s>${esc(defs[f.k].label)}</s></div>`).join('')}</div>` : '') +
+            (small.length ? `<div class="v small stack">${small.map((f) => `<div><b data-f="${f.k}">--</b><i>${esc(unitText(defs[f.k].unit))}${avg(f)}</i><s>${esc(defs[f.k].label)}</s></div>`).join('')}</div>` : '') +
             `</div>` +
             (c.type === 'node' && c.bars ? `<div class="stripe"><span class="lbl">PORT</span><div class="bars port">${'<span></span>'.repeat(5)}</div>` +
                 `<div class="mid"></div><div class="bars stbd">${'<span></span>'.repeat(5)}</div><span class="lbl">STBD</span></div>` : '') +
@@ -189,7 +191,9 @@ function buildHome() {
         box.appendChild(el);
         const vals = {};
         el.querySelectorAll('b[data-f]').forEach((b) => { vals[b.dataset.f] = b; });
-        return { el, vals, socfill: el.querySelector('.socfill'), chg: el.querySelector('.chg'),
+        const avgs = {};
+        el.querySelectorAll('em[data-avg]').forEach((e) => { avgs[e.dataset.avg] = e; });
+        return { el, vals, avgs, socfill: el.querySelector('.socfill'), chg: el.querySelector('.chg'),
                  bars: c.bars ? { port: el.querySelectorAll('.bars.port span'), stbd: el.querySelectorAll('.bars.stbd span') } : null };
     });
     boatDirty = true;
@@ -261,7 +265,11 @@ function renderHome() {
             showState(rt, linkState === 'up' ? 'on' : 'nolink', '');
             rt.el.querySelector('.chip').hidden = true;          /* calculated: no device state to show */
             rt.el.querySelector('.more').hidden = true;          /* and no details screen */
-            for (const f of c.fields) { const r = effValue(f.k); setB(rt.vals[f.k], r.text, r.fresh); }
+            for (const f of c.fields) {
+                const r = effValue(f.k), a = rt.avgs[f.k];
+                setB(rt.vals[f.k], r.text, r.fresh);
+                if (a && a.hidden === r.avg) a.hidden = !r.avg;
+            }
             return;
         }
         if (c.type === 'charger') {

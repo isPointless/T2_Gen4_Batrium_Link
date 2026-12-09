@@ -417,10 +417,15 @@ void ble_link_init(const char *name, uint32_t passkey, ble_link_rx_fn rx, ble_li
 
 typedef struct { uint16_t conn; uint32_t wait_ms; } emit_ctx_t;
 
+/* Only to a paired connection, checked for every fragment: the controller gives a freed
+ * connection handle to the next connection, so an answer still on its way to a client that
+ * left (a queued request, a long list) would otherwise go to whoever connected next, paired
+ * or not (subscribing needs no pairing). The settings include the PIN. */
 static bool notify_frag(void *user, const uint8_t *frag, size_t len)
 {
     emit_ctx_t *x = (emit_ctx_t *)user;
     uint32_t waited = 0;
+    if (!secure_enough(x->conn)) return false;
     for (;;) {
         struct os_mbuf *om = ble_hs_mbuf_from_flat(frag, (uint16_t)len);
         int rc = om ? ble_gatts_notify_custom(x->conn, s_evt_handle, om) : BLE_HS_ENOMEM;

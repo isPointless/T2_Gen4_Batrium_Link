@@ -31,7 +31,14 @@
  *                     voltage; cfg.spoof_a) every second, at most SPOOF_MAX_MS in a row,
  *                     then SPOOF_PAUSE_MS without. Never while charging isn't allowed.
  *
- * With the charger on CAN A (cfg.on_b false) nothing is sent: the T2 link only listens.
+ * With the charger on CAN A (cfg.on_b false), the Elcon set-up: the Batrium in its Elcon
+ * (TC) profile on CAN A, the charger on CAN A too; the T2 link doesn't command it. With
+ * spoofing on, it sends bursts of made-up statuses to close the Batrium's relay: while
+ * the charger is heard (shore power), delivers no current (tc_charging false) and the
+ * Batrium's own TC command says charge (control 0, current above 0), a burst of
+ * cfg.spoof_n statuses one second apart; then cfg.spoof_pause_ms without; at most
+ * cfg.spoof_tries bursts while the charger stays (gone for CHGCTL_CHG_GONE_MS, or charging:
+ * new tries). Nothing else is sent.
  *
  * Test (chgctl_test): does the Batrium close its "remote charger running" relay on the
  * made-up status? While no charger is heard (on either bus: with one, that is the real case,
@@ -43,6 +50,8 @@
  *
  * Voltage of the made-up status: cfg.spoof_v, else the shunt's (Native 2.0), else the
  * Batrium's own TC command (Elcon profile), else cfg.v.
+ * Only CAN data is acted on: the Batrium's WiFi broadcasts (BAT_PROTO_WIFI) are shown, never
+ * used here.
  * Plain C, no dependencies; host-tested (tests/host/chgctl_test.c).
  */
 #pragma once
@@ -70,6 +79,9 @@ typedef struct {
     float    spoof_v;       /* 0 = the shunt's voltage */
     float    spoof_a;
     uint8_t  on_values;     /* charge flag values that mean "charging on" (bit n = value n) */
+    uint8_t  spoof_n;       /* charger on CAN A: statuses per burst (1..5) */
+    uint32_t spoof_pause_ms;/* ... pause after a burst */
+    uint8_t  spoof_tries;   /* ... bursts per charger session */
 } chgctl_cfg_t;
 
 /* why it doesn't charge */
@@ -94,6 +106,8 @@ typedef struct {
     bool     pausing;
     uint32_t fwd_seen;          /* the charger's status count when last forwarded */
     uint32_t sent_b, sent_spoof, sent_fwd;
+    uint8_t  burst_left;        /* charger on CAN A: statuses left in this burst */
+    uint8_t  bursts;            /* ... bursts in this charger session */
     uint32_t test_until;        /* a spoof test runs until then ... */
     bool     testing;           /* ... while this is set */
 } chgctl_t;

@@ -21,7 +21,7 @@ function homeSignals(c) {
     const per = new Map();
     const put = (s, ms) => per.set(s, Math.min(per.get(s) || 1e9, ms));
     for (const f of c.fields) for (const s of (NF[f.k] ? NF[f.k].sigs : [])) put(s, f.ms || 1000);
-    if (c.bars) put(BARS_SIG, BARS_MS);
+    if (c.bars) put(barsSig(c), BARS_MS);
     return per;
 }
 function viewFor(scr, i) {
@@ -65,8 +65,6 @@ const T2_SLEEP = [
 const KBIT = [[125, '125'], [250, '250'], [500, '500'], [1000, '1000']];
 const T2_ADV = [
     { n: 'can', label: 'CAN B (thrusters) bit rate, kbit/s', sub: 'the Gen4 controllers; the TC charger too when it is on CAN B. Restarts the T2 link', opts: KBIT, restart: true },
-    { n: 'bmskbit', label: 'CAN A (battery) bit rate, kbit/s', sub: 'the Batrium, and the charger when it is on CAN A. Restarts the T2 link', opts: KBIT, restart: true },
-    { n: 'bmsbase', label: 'Batrium base address', sub: 'hex; 0 = find it; restarts the T2 link', hex: true, restart: true },
     { n: 'pdo', label: 'Values from the controllers\u2019 PDOs', sub: 'reads which TPDOs are enabled when a controller comes online; values that arrive in PDOs are not polled',
       opts: [[1, 'On'], [0, 'Off']] },
     { n: 'quiet', label: 'Silent on the thruster bus while nobody watches', opts: [[1, 'On'], [0, 'Off']] },
@@ -80,32 +78,59 @@ const T2_ADV = [
     { n: 'faultlist', label: 'Read the fault list when a controller comes online', opts: [[1, 'On'], [0, 'Off']] },
 ];
 
+/* Advanced → Battery: the Batrium on CAN A */
+const T2_BAT = [
+    { n: 'bmskbit', label: 'CAN A (battery) bit rate, kbit/s', sub: 'as set in the WatchMon (Native 2.0: 500; Elcon profile: 250). Restarts the T2 link', opts: KBIT, restart: true },
+    { n: 'bmsbase', label: 'Batrium base address', sub: 'Native 2.0, hex; 0 = find it; restarts the T2 link', hex: true, restart: true },
+];
+/* Basic → WiFi: the Batrium's broadcasts (the networks: wifiNets below) */
+const T2_WIFI = [
+    { n: 'wifi', label: 'Read the battery over WiFi', sub: 'while the thrusters, the charger or this app are on; off: the radio stays off',
+      opts: [[1, 'On'], [0, 'Off']] },
+];
+
 /* the charger on CAN B (saved on the T2 link): no charger-check wake-ups, its messages wake it */
 function chargerOnB() {
     return linkState === 'up' && link.settings && link.settings.chgbus === 1
         ? 'Not used: the charger is on CAN B (settings \u2192 Advanced \u2192 Charger control): its messages wake the T2 link, no periodic wake-ups' : '';
 }
 
-/* charger control (the T2 link commands the charger on CAN B; firmware chgctl.h). Values in
- * the T2 link's units (0.1 V, 0.1 A, mV); scale shows them in V and A. */
-const onB = (f) => (f.shown('chgbus') === 1 ? '' : 'only with the charger on CAN B');
+/* the charger (firmware chgctl.h). Values in the T2 link's units (0.1 V, 0.1 A, mV); scale shows
+ * them in V and A. "Charge voltage and current" is no setting of its own: Auto is the values below at
+ * these defaults (0 = not set: the Batrium's own command decides, live); Manual shows them. */
+const CHG_AUTO = { chgv: 0, chga: 0, spoofv: 0, spoofa: 10, chglowmv: 0, chglowa: 0, chgon: 5 };
+const onCanA = (f) => f.shown('chgbus') !== 1;
+const spoofOff = (f) => (f.shown('spoof') === 1 ? '' : 'the spoof is off');
+function batriumAsks() {
+    const b = linkState === 'up' ? link.bms : null;
+    if (!b || !(b.chgFlags & CHG_FLAG.COMMAND)) return 'the Batrium\u2019s own charger command, live (not heard now)';
+    return `the Batrium\u2019s own charger command, live: now ${b.chgControl ? 'stop' : 'charge'} ${b.chgMaxV.toFixed(1)} V ${b.chgMaxA.toFixed(1)} A`;
+}
 const T2_CHG = [
-    { n: 'chgbus', label: 'The TC charger is connected to',
-      sub: 'CAN A: with the Batrium; the T2 link only listens. CAN B: with the thrusters; the T2 link commands the charger (it charges ' +
-           'while the Batrium\u2019s charge flags say so), passes the charger\u2019s status on to the Batrium on CAN A, and doesn\u2019t need ' +
-           'periodic wake-ups to find it',
-      opts: [[0, 'CAN A (Batrium)'], [1, 'CAN B (thrusters)']] },
-    { n: 'chgv', label: 'Charge voltage', sub: 'V; used when the Batrium sends no charger command of its own', scale: 0.1, dec: 1, num: [1, 10000], zero: 'not set', off: onB },
-    { n: 'chga', label: 'Charge current', sub: 'A', scale: 0.1, dec: 1, num: [1, 3000], zero: 'not set', off: onB },
-    { n: 'chglowmv', label: 'Low current from this highest cell voltage', sub: 'mV; the current drops before the Batrium\u2019s cutoff opens the contactor, and stays low until charging stops',
-      num: [2000, 5000], zero: 'off', off: onB },
-    { n: 'chglowa', label: '\u2026 low current', sub: 'A', scale: 0.1, dec: 1, num: [1, 3000], zero: 'off', off: onB },
-    { n: 'spoof', label: 'Tell the Batrium a charger runs', sub: 'a made-up charger status on CAN A so its "remote charger running" relay closes; only while its charge flags say ' +
-      'charging is on, until the charger really charges (at most 1 min, then 1 min pause)', opts: [[1, 'On'], [0, 'Off']], off: onB },
-    { n: 'spoofv', label: '\u2026 its voltage', sub: 'V; empty = the shunt\u2019s voltage', scale: 0.1, dec: 1, num: [1, 10000], zero: 'shunt voltage', off: onB },
-    { n: 'spoofa', label: '\u2026 its current', sub: 'A', scale: 0.1, dec: 1, num: [1, 3000], off: onB },
-    { n: 'chgon', label: 'Charge flag values that mean "charging on"', sub: 'the Batrium\u2019s charge control flags byte (Battery \u2192 Status shows it raw); others mean off',
-      bits: 8, off: onB },
+    { n: 'chgbus', label: 'The charger is commanded by',
+      sub: 'the Batrium: in its Elcon profile, with the charger on CAN A (usual). The T2 link: the charger on CAN B (with the thrusters); ' +
+           'it charges while the Batrium\u2019s flags or command say so',
+      opts: [[0, 'Batrium (CAN A)'], [1, 'T2 link (CAN B)']] },
+    { n: 'spoof', label: 'Spoof the \u201Cremote charger running\u201D relay',
+      sub: 'made-up charger messages so its "remote charger running" relay closes: only while the charger is on, gives no current yet, ' +
+           'and the Batrium asks for charge', opts: [[1, 'On'], [0, 'Off']] },
+    { n: 'spoofn', label: '\u2026 messages per try', sub: 'one a second', opts: [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']],
+      hide: (f) => !onCanA(f), off: spoofOff },
+    { n: 'spoofpause', label: '\u2026 then wait', sub: 'before the next try, while the charger still gives no current',
+      opts: [[30, '30 s'], [60, '1 min'], [120, '2 min'], [300, '5 min']], hide: (f) => !onCanA(f), off: spoofOff },
+    { n: 'spooftries', label: '\u2026 tries at most', sub: 'while the charger stays on; new tries once it charged, or when it comes back',
+      opts: [[1, '1'], [3, '3'], [5, '5'], [10, '10']], hide: (f) => !onCanA(f), off: spoofOff },
+    { n: 'mode', mode: true, label: 'Charge voltage and current', sub: batriumAsks, opts: [['auto', 'Auto'], ['manual', 'Manual']] },
+    { n: 'chgv', manual: true, label: 'Charge voltage', sub: 'V; only when the Batrium sends no command of its own; empty = no charging without it',
+      scale: 0.1, dec: 1, num: [1, 10000], zero: 'not set', hide: onCanA },
+    { n: 'chga', manual: true, label: 'Charge current', sub: 'A', scale: 0.1, dec: 1, num: [1, 3000], zero: 'not set', hide: onCanA },
+    { n: 'chglowmv', manual: true, label: 'Low current from this highest cell voltage', sub: 'mV; the current drops before the Batrium\u2019s cutoff opens the contactor',
+      num: [2000, 5000], zero: 'off', hide: onCanA },
+    { n: 'chglowa', manual: true, label: '\u2026 low current', sub: 'A', scale: 0.1, dec: 1, num: [1, 3000], zero: 'off', hide: onCanA },
+    { n: 'chgon', manual: true, label: 'Charge flag values that mean "charging on"', sub: 'the Batrium\u2019s charge flags byte (Native 2.0; Battery \u2192 Status shows it); 0 and 2 by default',
+      bits: 8, hide: onCanA },
+    { n: 'spoofv', manual: true, label: 'Made-up messages: voltage', sub: 'V; empty = what the Batrium asks for', scale: 0.1, dec: 1, num: [1, 10000], zero: 'the Batrium\u2019s' },
+    { n: 'spoofa', manual: true, label: 'Made-up messages: current', sub: 'A; 1.0 by default', scale: 0.1, dec: 1, num: [1, 3000] },
     { n: 'vickey', key: true, label: '12 V charger (Victron Blue Smart): Instant Readout key',
       sub: 'VictronConnect \u2192 charger \u2192 \u2699 \u2192 Product info \u2192 Instant readout via Bluetooth: on, Show encryption data. Empty = off. Read only while the TC charger is on' },
 ];
@@ -115,22 +140,22 @@ const T2_CHG = [
  * only USB unlocks (the web flasher's "Settings lock", or the console). Locked rows are
  * shown greyed out; a tap says why. */
 const LOCKED = new Set(['can', 'bmskbit', 'bmsbase', 'chgbus', 'chgv', 'chga', 'chglowmv', 'chglowa', 'spoof', 'spoofv', 'spoofa', 'chgon',
-    'sleep', 'sleepidle', 'sleepconn', 'chgcheck', 'chglisten', 'bmswake']);
+    'spoofn', 'spoofpause', 'spooftries', 'mode', 'wifi', 'sleep', 'sleepidle', 'sleepconn', 'chgcheck', 'chglisten', 'bmswake']);
 const LOCK_SHORT = 'Locked on the T2 link: unlock it over USB';
 const LOCK_LONG = 'Locked on the T2 link. To change this, connect the T2 link to a computer over USB and use ' +
     '\u201CSettings lock\u201D on the flasher page (ispointless.github.io/T2_Gen4_Batrium_Link) to unlock it.';
 function t2Locked() { return linkState === 'up' && !!link.settings && link.settings.blelock === 1; }
 const LOCK_LIST = '\u2022 the thruster bus (CAN B) bit rate\n\u2022 the battery bus (CAN A) bit rate and the Batrium base address\n' +
     '\u2022 the charger: which bus, charge voltage and current, low-current mode, the charger status for the Batrium, ' +
-    'the charge flag values, the charger test\n\u2022 sleep: on or off, when, while connected, the charger check, the battery wake-up ' +
+    'the charge flag values, the charger test\n\u2022 WiFi: on or off, the networks\n\u2022 sleep: on or off, when, while connected, the charger check, the battery wake-up ' +
     '(a T2 link kept awake drains the battery)\n\u2022 the Bluetooth PIN and the boat name\n' +
     '\u2022 installing older firmware over Bluetooth (newer still works)';
 
 function renderLock() {
     const up = linkState === 'up' && link.settings, has = up && link.settings.blelock !== undefined, on = t2Locked();
     $('#lock-sub').textContent = !up ? 'connect to the T2 link' : !has ? 'needs T2 link firmware 1.3.6 or newer'
-        : on ? 'Locked: the buses, the charger, sleep, the PIN and the boat name can only be changed with the T2 link on USB'
-            : 'the buses, the charger, sleep, the PIN and the boat name; after locking only USB can change or unlock them';
+        : on ? 'Locked: the buses, the charger, WiFi, sleep, the PIN and the boat name can only be changed with the T2 link on USB'
+            : 'the buses, the charger, WiFi, sleep, the PIN and the boat name; after locking only USB can change or unlock them';
     $('#btn-lock').disabled = !has || on;
     $('#btn-lock').textContent = on ? '\uD83D\uDD12 Locked' : 'Lock\u2026';
     $('#lock-row').classList.toggle('locked', on);
@@ -176,6 +201,7 @@ class T2Form {
     }
     cur(n) {
         if (linkState !== 'up' || !link.settings) return undefined;
+        if (n === 'mode') return Object.entries(CHG_AUTO).every(([k, v]) => link.settings[k] === undefined || link.settings[k] === v) ? 'auto' : 'manual';
         if (n === 'vickey') {                          /* four 32-bit settings, as 32 hex digits */
             const parts = [0, 1, 2, 3].map((k) => link.settings['vickey' + k]);
             if (parts.some((x) => x === undefined)) return undefined;
@@ -183,7 +209,13 @@ class T2Form {
         }
         return link.settings[n];
     }
-    shown(n) { return this.pending.has(n) ? this.pending.get(n) : this.cur(n); }
+    shown(n) {
+        if (n === 'mode') {                               /* Auto: the values at their defaults (as they will be saved) */
+            if (this.modeView) return this.modeView;
+            return Object.entries(CHG_AUTO).every(([k, v]) => [undefined, v].includes(this.shown(k))) ? 'auto' : 'manual';
+        }
+        return this.pending.has(n) ? this.pending.get(n) : this.cur(n);
+    }
     mark(n, v) {
         if (v === this.cur(n)) this.pending.delete(n); else this.pending.set(n, v);
         this.status.delete(n);
@@ -192,6 +224,11 @@ class T2Form {
     click(e) {
         const b = e.target.closest('button[data-n]');
         if (!b || b.disabled) return;
+        if (b.dataset.n === 'mode') {                     /* Auto sets the values back; Manual only shows them */
+            if (b.dataset.v === 'auto') { this.modeView = null; for (const [k, v] of Object.entries(CHG_AUTO)) this.mark(k, v); }
+            else { this.modeView = 'manual'; this.render(); }
+            return;
+        }
         if (b.dataset.bit !== undefined) {                /* a value in a bit set: toggle, never none */
             const x = (this.shown(b.dataset.n) || 0) ^ (1 << +b.dataset.bit);
             if (x) this.mark(b.dataset.n, x);
@@ -226,6 +263,8 @@ class T2Form {
         const up = linkState === 'up' && link.settings;
         let html = '';
         for (const r of this.rows) {
+            if (r.hide && r.hide(this)) continue;
+            if (r.manual && this.shown('mode') !== 'manual') continue;
             const locked = up && t2Locked() && LOCKED.has(r.n);
             const v = this.shown(r.n), offWhy = locked ? LOCK_SHORT : up && r.off ? r.off(this) : '', dis = up && !offWhy ? '' : ' disabled';
             let ctl;
@@ -248,8 +287,10 @@ class T2Form {
             }
             const st = this.status.get(r.n) || (this.pending.has(r.n) ? ['pend', 'not saved yet'] : null);
             html += `<div class="set${this.pending.has(r.n) ? ' changed' : ''}${offWhy ? ' off' : ''}${locked ? ' locked' : ''}"><label>${esc(r.label)}` +
-                `${r.sub || offWhy ? `<small>${esc(offWhy || r.sub)}</small>` : ''}</label>` +
-                `<div class="ctl">${st ? `<span class="${st[0]}">${esc(st[1])}</span>` : ''}${ctl}</div></div>`;
+                `${r.sub || offWhy ? `<small>${esc(offWhy || (typeof r.sub === 'function' ? r.sub() : r.sub))}</small>` : ''}` +
+                /* the save state under the label: beside the control it squeezed the buttons */
+                `${st ? `<small class="${st[0]}">${esc(st[1])}</small>` : ''}</label>` +
+                `<div class="ctl">${ctl}</div></div>`;
         }
         this.box.innerHTML = html;
         this.saveBtn.disabled = !up || !this.pending.size;
@@ -310,7 +351,90 @@ const formBasic = new T2Form($('#t2-basic'), T2_BASIC, $('#t2-basic-save'), $('#
 const formAdv = new T2Form($('#t2-adv'), T2_ADV, $('#t2-adv-save'), $('#t2-adv-msg'));
 const formChg = new T2Form($('#t2-chg'), T2_CHG, $('#t2-chg-save'), $('#t2-chg-msg'));
 const formSleep = new T2Form($('#t2-sleep'), T2_SLEEP, $('#t2-sleep-save'), $('#t2-sleep-msg'));
-const T2_FORMS = [formBasic, formAdv, formChg, formSleep];
+const formBat = new T2Form($('#t2-bat'), T2_BAT, $('#t2-bat-save'), $('#t2-bat-msg'));
+const formWifi = new T2Form($('#t2-wifi'), T2_WIFI, $('#t2-wifi-save'), $('#t2-wifi-msg'));
+const T2_FORMS = [formBasic, formAdv, formChg, formSleep, formBat, formWifi];
+
+/* ---------------------------------------------------------------- WiFi networks (Basic; since 1.5.0)
+ * The T2 link keeps up to three; it sends back their names, never the passwords. A change goes
+ * over the paired, encrypted Bluetooth link, and is refused while the settings are locked. */
+
+let wifiT = 0;
+async function loadWifi() {
+    if (linkState !== 'up') return;
+    wifiT = Date.now();
+    try { await link.getWifi(); } catch (e) { /* busy, gone: next time */ }
+    renderWifi();
+}
+function renderWifi() {
+    const up = linkState === 'up', w = up ? link.wifi : null, locked = up && t2Locked();
+    const b = up ? link.bms : null;
+    let st;
+    if (!up) st = 'Connect to the T2 link to see and change its WiFi.';
+    else if (!w) st = 'Needs T2 link firmware 1.5.0 or newer.';
+    else if (w.connected) st = `Connected to ${w.nets[w.slot - 1] ? w.nets[w.slot - 1].ssid : 'network ' + w.slot} (${w.rssi} dBm): ` +
+        `${w.status}` + (b && b.proto === 3 && b.present ? ', battery data arriving' : '');
+    else st = `Not connected: ${w.status}`;
+    if ($('#wifi-state').textContent !== st) $('#wifi-state').textContent = st;
+    let html = '';
+    for (let i = 1; i <= 3; i++) {
+        const n = w && w.nets[i - 1], has = !!(n && n.ssid), dis = !w || locked ? ' disabled' : '';
+        html += `<div class="set${locked ? ' locked' : ''}"><label>Network ${i}<small>${has ? esc(n.ssid) + (n.password ? ' \u00B7 password saved' : ' \u00B7 open') : 'empty'}` +
+            `${w && w.connected && w.slot === i ? ' \u00B7 connected' : ''}</small></label><div class="ctl">` +
+            `<button class="btn" data-wifi="edit" data-slot="${i}"${dis}>${has ? 'Change\u2026' : 'Add\u2026'}</button>` +
+            (has ? `<button class="btn" data-wifi="del" data-slot="${i}"${dis}>Remove</button>` : '') + '</div></div>';
+    }
+    $('#wifi-nets').innerHTML = html;
+}
+async function editWifi(slot) {
+    if (linkState !== 'up' || !link.wifi) return;
+    if (t2Locked()) return ask('Locked', LOCK_LONG, { no: false });
+    const cur = link.wifi.nets[slot - 1] ? link.wifi.nets[slot - 1].ssid : '';
+    const ssid = await ask(`WiFi network ${slot}`, 'The network\u2019s name (SSID), exactly as a phone shows it, e.g. the boat\u2019s ' +
+        'router or the WatchMon\u2019s own network (Batrium-SYS\u2026).', { input: true, text: true, maxLength: 32, value: cur, yes: 'Next' });
+    if (ssid === null) return;
+    if (!ssid || ssid.length > 32) return ask('Not saved', 'The name must be 1 to 32 characters.', { no: false });
+    const pass = await ask(`WiFi network ${slot}`, `The password of \u201C${ssid}\u201D (8 to 64 characters; empty for an open network). ` +
+        'It goes to the T2 link over the encrypted Bluetooth link and stays there: nothing can read it back.',
+    { input: true, secret: true, maxLength: 64, yes: 'Save' });
+    if (pass === null) return;
+    if (pass && (pass.length < 8 || pass.length > 64)) return ask('Not saved', 'A password has 8 to 64 characters.', { no: false });
+    try { await link.setWifi(slot, ssid, pass); }
+    catch (e) { ask('Not saved', e.message, { no: false }); renderWifi(); return; }
+    renderWifi();
+    watchJoin(slot, ssid);
+}
+/* after saving: does the T2 link get onto it? (it only joins while WiFi is wanted, and only when it
+ * isn't on another saved network already) */
+async function watchJoin(slot, ssid) {
+    const w0 = link.wifi;
+    if (w0 && w0.connected && w0.slot !== slot) {
+        toast(`Saved. The T2 link is on ${w0.nets[w0.slot - 1] ? w0.nets[w0.slot - 1].ssid : 'another network'}; it tries \u201C${ssid}\u201D when that one is gone`);
+        return;
+    }
+    if (!w0 || !(w0.flags & WIFI_FLAG.WANTED)) { toast('Saved. WiFi is off now (setting, or nothing to show): it joins when it is on'); return; }
+    toast(`Saved. The T2 link tries to join \u201C${ssid}\u201D\u2026`);
+    for (let i = 0; i < 15 && linkState === 'up'; i++) {
+        await sleep(3000);
+        await loadWifi();
+        const w = link.wifi;
+        if (!w) return;
+        if (w.connected && w.slot === slot) { toast(`\u2713 Joined \u201C${ssid}\u201D (${w.rssi} dBm)`); return; }
+        if (/couldn|in range/.test(w.status) && i >= 4) {
+            ask('Not joined', `The T2 link couldn\u2019t join \u201C${ssid}\u201D: ${w.status}.\n\nCheck the name and the password ` +
+                '(Change\u2026), and that the network is in range of the T2 link. It keeps trying every 10 s.', { no: false });
+            return;
+        }
+    }
+}
+async function removeWifi(slot) {
+    if (linkState !== 'up' || !link.wifi) return;
+    if (t2Locked()) return ask('Locked', LOCK_LONG, { no: false });
+    const n = link.wifi.nets[slot - 1];
+    if (!await ask('Remove the network?', `${n ? n.ssid : 'Network ' + slot}: the T2 link forgets it and its password.`, { yes: 'Remove' })) return;
+    try { await link.setWifi(slot, ''); toast(`Network ${slot} removed`); } catch (e) { ask('Not removed', e.message, { no: false }); }
+    renderWifi();
+}
 
 /* ---------------------------------------------------------------- settings: display (cards)
  * Edited as a draft; Save keeps it on the tablet and, in the app, adds the controllers
@@ -350,6 +474,9 @@ function renderCardList() {
             ids.map((x) => `<option${x === c.mark ? ' selected' : ''}>${esc(x)}</option>`).join('') +
             (c.mark && !ids.includes(c.mark) ? `<option selected>${esc(c.mark)}</option>` : '') + `</select></label>` +
             (isNode ? `<label>Direction bars ${seg('bars', i, c.bars ? 1 : 0, [[1, 'On'], [0, 'Off']])}</label>` : '') +
+            (isNode && c.bars ? `<label>Bars from ${seg('barsrc', i, c.barsSrc === 'trq' ? 'trq' : 'dem', [['dem', 'Demand %'], ['trq', 'Torque']])}</label>` +
+                (c.barsSrc === 'trq' ? `<label>Full bars at ${(cfg.barsPeak[c.id] || BARS_PEAK_MIN).toFixed(1)} Nm <span class="note">(the highest seen)</span> ` +
+                    `<button class="btn small" data-act="barsreset" data-i="${i}">Reset</button></label>` : '') : '') +
             (c.type === 'efficiency' ? `<label>While charging ${seg('charging', i, c.charging ? 1 : 0, [[1, 'Shown'], [0, 'Hidden']])}</label>` +
                 `<label>Energy per distance averaged over <select data-act="avgs" data-i="${i}">` +
                 EFF_TAUS.map((s) => `<option value="${s}"${s === (EFF_TAUS.includes(c.avgS) ? c.avgS : EFF_TAU_DEF) ? ' selected' : ''}>${s} s</option>`).join('') +
@@ -408,6 +535,8 @@ function cardEdit(e, kind) {
     case 'size': c.size = +v; break;
     case 'mark': c.mark = v; break;
     case 'bars': c.bars = v === '1'; break;
+    case 'barsrc': c.barsSrc = v; break;
+    case 'barsreset': delete cfg.barsPeak[c.id]; saveCfg(); break;
     case 'big': c.fields[j].big = +v; break;
     case 'ms': c.fields[j].ms = +v; break;
     case 'rmf': c.fields.splice(j, 1); break;
@@ -568,8 +697,8 @@ function showTab(name) {
     tab = name;
     $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === (name === 'about' ? 'basic' : name)));
     $$('.tab').forEach((t) => { t.hidden = t.id !== 'tab-' + name; });
-    if (name === 'basic') { formBasic.render(); renderLock(); }
-    if (name === 'advanced') { formAdv.render(); formChg.render(); formSleep.render(); renderDirs(); renderLock(); showSub(sub); }
+    if (name === 'basic') { formBasic.render(); formWifi.render(); renderLock(); renderWifi(); loadWifi(); }
+    if (name === 'advanced') { formAdv.render(); formChg.render(); formSleep.render(); formBat.render(); renderDirs(); renderLock(); showSub(sub); }
     if (name === 'about') renderAbout();
     if (name === 'display') { $('#set-name').value = cfg.boatName; renderCardList(); }
     if (name === 'system') renderUpdates();
@@ -670,6 +799,7 @@ function renderChargerTest() {
 
 function renderSettings() {
     renderChargerTest();
+    if (tab === 'basic') { renderWifi(); if (linkState === 'up' && Date.now() - wifiT > 5000) loadWifi(); }
     segSet('#set-pwr', cfg.pwr);
     segSet('#set-spd', cfg.spd);
     segSet('#set-bright', cfg.brightness);
@@ -691,7 +821,14 @@ function renderSettings() {
     if (fc.textContent !== fct) fc.textContent = fct;
     fc.style.color = up && fwCheck.state === 'bad' ? 'var(--fault)' : up && fwCheck.state === 'ok' ? 'var(--ok)' : '';
     if (tab === 'system') renderKiosk();
-    $('#set-bms').textContent = up ? `${link.settings.bmskbit} kbit/s` + (link.bms && link.bms.present ? ', Batrium found' : ', no Batrium heard') : '--';
+    {
+        const b = up ? link.bms : null;
+        /* chosen by the T2 link: Native 2.0 on CAN A when it hears it (WiFi then off), else WiFi */
+        const t = !up ? '--' : b && b.present ? (b.proto === 3 ? 'over WiFi (no Native 2.0 on CAN A)'
+            : `Native 2.0 on CAN A, ${link.settings.bmskbit} kbit/s (WiFi not needed: off)`)
+            : `none heard (CAN A ${link.settings.bmskbit} kbit/s${b && (b.chgFlags & CHG_FLAG.COMMAND) ? ', Elcon profile: its charger command' : ''})`;
+        if ($('#set-bms').textContent !== t) $('#set-bms').textContent = t;
+    }
 }
 
 function bindSettings() {
@@ -748,6 +885,11 @@ function bindSettings() {
         saveCfg(); renderDirs(); toast('Saved on this tablet');
     });
     $('#btn-chgtest').onclick = chargerTest;
+    $('#wifi-nets').addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-wifi]');
+        if (!b || b.disabled) { if (e.target.closest('.set.locked')) toast(LOCK_LONG); return; }
+        if (b.dataset.wifi === 'edit') editWifi(+b.dataset.slot); else removeWifi(+b.dataset.slot);
+    });
     $('#btn-lock').onclick = lockSettings;
     for (const id of ['#pin-row', '#chgtest-row']) $(id).addEventListener('click', () => { if ($(id).dataset.locked) toast(LOCK_LONG); });
     $('#btn-monreset').onclick = () => {

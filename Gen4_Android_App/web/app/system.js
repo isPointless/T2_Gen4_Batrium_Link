@@ -10,12 +10,21 @@ function ask(title, text, o = {}) {
     if (modalDone) modalDone(null);
     $('#modal-title').textContent = title;
     $('#modal-text').textContent = text;
-    const inp = $('#modal-input');
-    inp.hidden = !o.input;
+    const inp = $('#modal-input'), eye = $('#modal-eye');
+    $('#modal-inrow').hidden = !o.input;
+    $('#modal').classList.toggle('top', !!o.input);
+    inp.classList.toggle('txt', !!(o.text || o.secret));
+    eye.hidden = !o.secret;                      /* a password can be shown to check it; hidden at first */
+    eye.textContent = 'Show';
+    eye.onclick = () => { const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; eye.textContent = show ? 'Hide' : 'Show'; inp.focus(); };
     inp.value = o.value || '';
-    /* default: a PIN (hidden digits); o.text: plain text, e.g. a name */
+    /* default: a PIN (hidden digits); o.text: plain text, e.g. a name; o.secret: hidden text, e.g.
+     * a WiFi password. Names and passwords: no capitals or corrections from the keyboard */
     inp.type = o.text ? 'text' : 'password';
-    inp.inputMode = o.text ? 'text' : 'numeric';
+    inp.inputMode = o.text || o.secret ? 'text' : 'numeric';
+    inp.autocapitalize = o.text || o.secret ? 'off' : '';
+    inp.spellcheck = false;
+    inp.autocomplete = 'off';
     inp.maxLength = o.maxLength || 64;
     $('#modal-progress').hidden = true;
     $('#modal-yes').hidden = false;
@@ -33,7 +42,8 @@ function ask(title, text, o = {}) {
 function progress(title, text, frac) {
     $('#modal-title').textContent = title;
     $('#modal-text').textContent = text;
-    $('#modal-input').hidden = true;
+    $('#modal-inrow').hidden = true;
+    $('#modal').classList.remove('top');
     $('#modal-progress').hidden = false;
     $('#modal-bar').style.width = Math.round(frac * 100) + '%';
     $('#modal-yes').hidden = true;

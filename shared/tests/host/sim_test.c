@@ -923,7 +923,10 @@ static void test_config(void)
     CHECK(skipped == 3 && c2.kbit == 500 && c2.sdo_timeout_ms == 75 && c2.n_nodes == 1 && c2.node[0].n == 1,
           "unknown lines skipped: %d skipped, %u nodes", skipped, c2.n_nodes);
     CHECK(gen4_cfg_from_text(&c2, "garbage") == -1 && c2.n_nodes == 0, "no header");
-    CHECK(c.boot_delay_s == 10 && c.ble_passkey == 654321 && strstr(txt, "bootdelay 10\nbms 500 0x00000000\nquiet 1\npdo 1\nbmswake 120 5\nchglisten 5\nsleepconn 0\nchgctl 0 0 0 0 0 0 0 10 5\nblepin 654321\n"), "boot delay, passkey defaults");
+    CHECK(c.boot_delay_s == 10 && c.ble_passkey == 654321 && strstr(txt, "bootdelay 10\nbms 500 0x00000000\nquiet 1\npdo 1\nbmswake 120 5\nchglisten 5\nsleepconn 0\nchgctl 0 0 0 0 0 0 0 10 5\nspoofburst 3 60 5\nwifi 1\nblepin 654321\n"), "boot delay, passkey defaults");
+    CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nspoofburst 5 120 3\nwifi 0\n") == 0 && c2.chg_spoof_n == 5 &&
+          c2.chg_spoof_pause_s == 120 && c2.chg_spoof_tries == 3 && !c2.wifi_on, "spoofburst, wifi");
+    CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nspoofburst 6 120 3\n") == 1 && c2.chg_spoof_n == 3, "spoofburst out of range");
     CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nquiet 0\npdo 0\nbmswake 0 30\nchglisten 8\nsleepconn 1\n") == 0 && !c2.quiet &&
           !c2.use_pdo && c2.bms_wake_s == 0 && c2.chg_check_min == 30 && c2.chg_listen_s == 8 && c2.sleep_conn,
           "quiet, bmswake, chglisten, sleepconn");

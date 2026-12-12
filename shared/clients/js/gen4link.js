@@ -33,7 +33,7 @@ export const UUID = {
 
 export const MSG = {
     INFO: 0x01, SIGNAL: 0x02, NODE: 0x03, SELECTION: 0x04, SETTINGS: 0x05,
-    SAMPLES: 0x06, FAULTS: 0x07, EMCY: 0x08, EVENT: 0x09, RESULT: 0x0A, BMS: 0x0B, LAYOUT: 0x0C,
+    SAMPLES: 0x06, FAULTS: 0x07, EMCY: 0x08, EVENT: 0x09, RESULT: 0x0A, BMS: 0x0B, LAYOUT: 0x0C, WIFI: 0x0D,
 };
 
 export const REQ = {
@@ -42,10 +42,14 @@ export const REQ = {
     SET: 0x8B, MON_RESET: 0x8C, FAULTS: 0x8D, RESYNC: 0x8E, SUBSCRIBE: 0x8F,
     BMS: 0x90, VIEW: 0x91, VIEW_END: 0x92,
     OTA_BEGIN: 0x93, OTA_DATA: 0x94, OTA_END: 0x95, OTA_ABORT: 0x96, CHG_TEST: 0x97,
-    LAYOUT_GET: 0x98, LAYOUT_PUT: 0x99, NAME: 0x9A,
+    LAYOUT_GET: 0x98, LAYOUT_PUT: 0x99, NAME: 0x9A, WIFI_GET: 0x9B, WIFI_SET: 0x9C,
 };
 export const OTA_CHUNK_MAX = 960;
 export const LAYOUT_MAX = 3072, LAYOUT_CHUNK = 900, NAME_MAX = 20;
+export const WIFI_NETS = 3, WIFI_SSID_MAX = 32, WIFI_PASS_MAX = 64;
+/* WIFI flags (also BMS wifiFlags); a network's flags */
+export const WIFI_FLAG = { WANTED: 1, ON: 2, CONNECTED: 4 };
+export const WIFI_NET_PASS = 1;
 
 export const STATUS = {
     OK: 0, BAD_REQUEST: 1, NODE: 2, SIGNAL: 3, FULL: 4, RANGE: 5, BUSY: 6, STORAGE: 7,
@@ -62,6 +66,8 @@ export const SETTING = {
     vickey0: 21, vickey1: 22, vickey2: 23, vickey3: 24,
     /* charger control (since 1.3.4) */
     chgbus: 25, chgv: 26, chga: 27, chglowa: 28, chglowmv: 29, spoof: 30, spoofv: 31, spoofa: 32, chgon: 33, blelock: 34,
+    /* since 1.5.0: spoof bursts (charger on CAN A), WiFi for the Batrium's data */
+    spoofn: 35, spoofpause: 36, spooftries: 37, wifi: 38,
 };
 const SETTING_NAME = Object.fromEntries(Object.entries(SETTING).map(([k, v]) => [v, k]));
 
@@ -76,7 +82,9 @@ export const BMS_FLAG = { PRESENT: 1, BASE_AUTO: 2 };
 export const CHG_FLAG = { STATUS: 1, COMMAND: 2 };
 export const CHG_STATUS = { HW_FAIL: 1, OVERTEMP: 2, INPUT: 4, NO_BATTERY: 8, COMM: 16 };
 export const CHG_STATUS_TEXT = ['hardware failure', 'over temperature', 'input voltage wrong', 'battery not connected', 'no command from the BMS'];
-export const BMS_PROTO = ['unknown', 'WatchMon CAN v1.4', 'Native 2.0'];
+export const BMS_PROTO = ['unknown', 'WatchMon CAN v1.4', 'Native 2.0', 'WiFi'];
+/* charger control block of BMS: ctlFlags */
+export const CTL = { BUS_B: 1, ALLOWED: 2, ON: 4, LOW: 8, SPOOF: 16, BATRIUM: 32, TEST: 64, PAUSE: 128 };
 export const EMCY_KIND = ['set', 'cleared', 'all cleared'];
 
 export const MAX_MSG = 1024;
@@ -185,9 +193,21 @@ export function encode(m) {
             w.f32(m.vicV || 0); w.f32(m.vicA || 0); w.u8((m.vicTemp === undefined ? 127 : m.vicTemp) & 0xFF);
             if (m.ctlFlags !== undefined) {
                 w.u8(m.ctlFlags); w.u8(m.ctlWhy || 0); w.u8(m.ctlChargeFlags || 0); w.f32(m.ctlV || 0); w.f32(m.ctlA || 0);
+                if (m.ctlBursts !== undefined) {
+                    w.u8(m.ctlBursts); w.u8(m.wifiFlags || 0); w.u8((m.wifiRssi || 0) & 0xFF); w.u8(m.wifiSlot || 0);
+                }
             }
         }
         break;
+    case MSG.WIFI:
+        w.u8(m.flags); w.u8(m.rssi & 0xFF); w.u8(m.slot); for (const x of m.ip.split('.')) w.u8(+x);
+        w.u32(m.packets); w.u32(m.decoded); w.str(m.status); w.u8(m.nets.length);
+        for (const n of m.nets) { w.str(n.ssid); w.u8(n.flags); }
+        break;
+    case REQ.WIFI_GET:
+        w.u8(m.reqId); break;
+    case REQ.WIFI_SET:
+        w.u8(m.reqId); w.u8(m.slot); w.str(m.ssid); w.str(m.pass); break;
     case MSG.SETTINGS:
         w.u8(m.settings.length);
         for (const s of m.settings) { w.u8(s.id); w.u32(s.value); } break;
@@ -307,8 +327,23 @@ export function decode(bytes) {
         if (r.left() >= 11) {
             m.ctlFlags = r.u8(); m.ctlWhy = r.u8(); m.ctlChargeFlags = r.u8(); m.ctlV = r.f32(); m.ctlA = r.f32();
         } else Object.assign(m, { ctlFlags: 0, ctlWhy: 0, ctlChargeFlags: 0, ctlV: 0, ctlA: 0 });
+        /* appended block 5 (spoof bursts, WiFi), 4 bytes, since 1.5.0 */
+        if (r.left() >= 4) { m.ctlBursts = r.u8(); m.wifiFlags = r.u8(); m.wifiRssi = r.i8(); m.wifiSlot = r.u8(); }
+        else Object.assign(m, { ctlBursts: 0, wifiFlags: 0, wifiRssi: 0, wifiSlot: 0 });
         return m;
     }
+    case MSG.WIFI: {
+        const m = { type, flags: r.u8(), rssi: r.i8(), slot: r.u8(), ip: [r.u8(), r.u8(), r.u8(), r.u8()].join('.'),
+                    packets: r.u32(), decoded: r.u32(), status: r.str(), nets: [] };
+        const n = r.u8();
+        if (n > WIFI_NETS) throw new Error('too many networks');
+        for (let i = 0; i < n; i++) m.nets.push({ ssid: r.str(), flags: r.u8() });
+        return m;
+    }
+    case REQ.WIFI_GET:
+        return { type, reqId: r.u8() };
+    case REQ.WIFI_SET:
+        return { type, reqId: r.u8(), slot: r.u8(), ssid: r.str(), pass: r.str() };
     case MSG.SETTINGS: {
         const m = { type, settings: [] };
         for (let i = r.count(); i > 0; i--) m.settings.push({ id: r.u8(), value: r.u32() });
@@ -521,6 +556,7 @@ export class Gen4Link {
         this.values = new Map();
         this.faults = new Map();
         this.bms = null;
+        this.wifi = null;
     }
 
     on(name, fn) { (this.handlers[name] = this.handlers[name] || []).push(fn); return () => this.off(name, fn); }
@@ -712,6 +748,29 @@ export class Gen4Link {
     /** The boat name: the device advertises as "Gen4Link_<name>" from now on ('' = its
      *  default name). Up to 20 of A-Z a-z 0-9 space - _. */
     setName(name) { return this.request({ type: REQ.NAME, name: name || '' }); }
+    /** WiFi (the Batrium's data): state and the saved networks (names only; passwords are never
+     *  sent back): { flags, connected, rssi, slot, ip, packets, decoded, status, nets: [{ ssid, password }] }.
+     *  null from a device without WiFi (before 1.5.0). */
+    async getWifi() {
+        this.wifiMsg = null;
+        try { await this.request({ type: REQ.WIFI_GET }); }
+        catch (e) { if (e instanceof Gen4Error && e.status === STATUS.BAD_REQUEST) return null; throw e; }
+        const m = this.wifiMsg;
+        if (!m) return null;
+        this.wifi = { ...m, connected: !!(m.flags & WIFI_FLAG.CONNECTED), on: !!(m.flags & WIFI_FLAG.ON),
+            nets: m.nets.map((n) => ({ ssid: n.ssid, password: !!(n.flags & WIFI_NET_PASS) })) };
+        delete this.wifi.type;
+        return this.wifi;
+    }
+    /** Save network slot (1..3): ssid ('' deletes it), password ('' = an open network, else 8..64).
+     *  Sent over the paired, encrypted link; refused while the settings are locked. */
+    async setWifi(slot, ssid, pass = '') {
+        const n = utf8Encode(ssid || '').length, p = utf8Encode(pass || '').length;
+        if (slot < 1 || slot > WIFI_NETS || n > WIFI_SSID_MAX || p > WIFI_PASS_MAX || (p && p < 8))
+            throw new Gen4Error(STATUS.RANGE, 'network 1-3; name 1-32, password none or 8-64');
+        await this.request({ type: REQ.WIFI_SET, slot, ssid: ssid || '', pass: ssid ? pass || '' : '' });
+        return this.getWifi();
+    }
 
     /** set('timeout', 50) or set(2, 50). 'can' restarts the device (status OK_RESTARTING). */
     async set(name, value) {
@@ -809,6 +868,9 @@ export class Gen4Link {
             return;
         case MSG.LAYOUT:
             if (this.layoutParts) this.layoutParts.push(m);
+            return;
+        case MSG.WIFI:
+            this.wifiMsg = m;
             return;
         case MSG.EVENT:
             this.emit('event', m);

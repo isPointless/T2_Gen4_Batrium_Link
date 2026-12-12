@@ -106,6 +106,18 @@
         <div class="set" id="pin-row"><label>Bluetooth PIN and boat name<small>the T2 link only pairs with the PIN; default 654321: change it</small></label>
           <div class="ctl"><span class="note" id="pin-msg"></span><button class="btn" id="btn-pinchange">Change Bluetooth PIN&hellip;</button></div></div>
         <div class="app-only">
+          <h3>WIFI: BATTERY DATA</h3>
+          <div id="t2-wifi"></div>
+          <div class="saverow"><span class="note" id="t2-wifi-msg"></span><button class="btn primary" id="t2-wifi-save" disabled>Save on the T2 link</button></div>
+          <div id="wifi-state" class="note"></div>
+          <div id="wifi-nets"></div>
+          <p class="note">With the Batrium's CAN port in its Elcon charger profile, the T2 link reads the battery from the WatchMon's
+            WiFi broadcasts instead: up to three networks, e.g. the boat's router and the WatchMon's own network. Only while the
+            thrusters, the charger or this app are on. The T2 link only listens, only to the WatchMon: it sends nothing to it or to
+            anything else, and the WiFi data never controls the charger. Passwords stay on the T2 link; this app never gets them
+            back. Changing the networks is locked with the hardware settings (Advanced &rarr; Lock).</p>
+        </div>
+        <div class="app-only">
           <h3>SLEEP</h3>
           <div id="t2-basic"></div>
           <div class="saverow"><span class="note" id="t2-basic-msg"></span><button class="btn primary" id="t2-basic-save" disabled>Save on the T2 link</button></div>
@@ -191,7 +203,7 @@
       <div class="tab" id="tab-advanced" hidden>
         <nav class="subtabs" id="subtabs">
           <button data-sub="can" class="on">CAN &amp; controllers</button><button data-sub="sleep">Sleep</button>
-          <button data-sub="chg">Chargers</button><button data-sub="lock">Lock</button></nav>
+          <button data-sub="bat">Battery</button><button data-sub="chg">Chargers</button><button data-sub="lock">Lock</button></nav>
 
         <div class="sub" id="sub-can">
         <h3>THRUSTER DIRECTIONS</h3>
@@ -200,7 +212,17 @@
         <div id="t2-adv"></div>
         <div class="saverow"><span class="note" id="t2-adv-msg"></span><button class="btn primary" id="t2-adv-save" disabled>Save on the T2 link</button></div>
         <div class="set"><label>Poll all signals afresh</label><button class="btn" id="btn-monreset">&#x21BB; Reset</button></div>
-        <div class="set"><label>CAN A (battery)</label><span id="set-bms" class="val"></span></div>
+        </div>
+
+        <div class="sub" id="sub-bat" hidden>
+        <h3>BATRIUM</h3>
+        <div class="set"><label>Battery data now</label><span id="set-bms" class="val"></span></div>
+        <div id="t2-bat"></div>
+        <div class="saverow"><span class="note" id="t2-bat-msg"></span><button class="btn primary" id="t2-bat-save" disabled>Save on the T2 link</button></div>
+        <p class="note">The WatchMon's CAN port runs one profile: <b>Native 2.0</b> gives all the battery data on CAN A, but no
+          charger messages; the <b>Elcon</b> charger profile commands the charger, and then the battery data comes over WiFi
+          (Basic &rarr; WiFi). The T2 link chooses by itself: Native 2.0 on CAN A whenever it hears it (WiFi stays off then),
+          otherwise WiFi. Set the WatchMon's CAN scaling to 1 for Native 2.0. The WiFi networks are under Basic.</p>
         </div>
 
         <div class="sub" id="sub-sleep" hidden>
@@ -212,10 +234,10 @@
 
         <div class="sub" id="sub-chg" hidden>
         <h3>TC CHARGER</h3>
-        <p class="note">CAN A is the battery bus (the Batrium, 500 kbit/s); CAN B is the thrusters’ bus (the Gen4s, 250 kbit/s).
-          With the TC charger on CAN B, the T2 link commands it and passes its status on to the Batrium: for a Batrium whose
-          "remote charger running" relay only closes once a charger reports a current. Battery → Status and Charger show
-          what it does.</p>
+        <p class="note">Usually the Batrium commands the charger itself (Elcon profile, charger on CAN A) and the T2 link only
+          helps its charge relay: the Batrium closes its "remote charger running" relay only once a charger reports a current,
+          and the charger gives no current while that relay is open. The T2 link breaks that circle with a few made-up charger
+          messages. <b>Auto</b> follows what the Batrium asks for, live. Battery &rarr; Charger shows what happens.</p>
         <div id="t2-chg"></div>
         <div class="saverow"><span class="note" id="t2-chg-msg"></span><button class="btn primary" id="t2-chg-save" disabled>Save on the T2 link</button></div>
         <div class="set" id="chgtest-row"><label>Test: tell the Batrium a charger runs<small>with no charger connected: the made-up charger status
@@ -281,7 +303,8 @@
   <div class="box">
     <h2 id="modal-title"></h2>
     <p id="modal-text"></p>
-    <input id="modal-input" type="password" inputmode="numeric" autocomplete="off" hidden>
+    <div class="inrow" id="modal-inrow" hidden><input id="modal-input" type="password" inputmode="numeric" autocomplete="off">
+      <button class="btn" id="modal-eye" hidden>Show</button></div>
     <div id="modal-progress" hidden><div id="modal-bar"></div></div>
     <div class="btns"><button class="btn" id="modal-no">Cancel</button><button class="btn primary" id="modal-yes">OK</button></div>
   </div>

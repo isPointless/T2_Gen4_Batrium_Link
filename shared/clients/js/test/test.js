@@ -37,7 +37,7 @@ log('golden vectors (written by the C encoder)');
 const lines = (await readText('clients/js/test/vectors.txt')).split('\n').filter((l) => l && l[0] !== '#');
 const V = {};
 for (const l of lines) { const [name, h] = l.split(' '); V[name] = unhex(h); }
-check(Object.keys(V).length === 37, 'vector count ' + Object.keys(V).length);
+check(Object.keys(V).length === 40, 'vector count ' + Object.keys(V).length);
 
 const expect = {
     info: { type: MSG.INFO, version: 1, nSignals: 41, maxNodes: 8, maxSignals: 32, flags: 1, uptimeMs: 123456, fw: 'gen4link 1.0', board: 'LilyGO T-2Can' },
@@ -73,7 +73,7 @@ const expect = {
            critMon: [2, 0x10], warn: [1, 2, 4], supplyV: 13.5,
            chgFlags: 3, chgAgeMs: 350, chgV: Math.fround(55.2), chgA: 38.5, chgStatus: 2, chgMaxV: 56, chgMaxA: 40, chgControl: 0,
            vicFlags: 0, vicAgeMs: 0, vicState: 0, vicError: 0, vicV: 0, vicA: 0, vicTemp: 0,
-           ctlFlags: 0, ctlWhy: 0, ctlChargeFlags: 0, ctlV: 0, ctlA: 0 },
+           ctlFlags: 0, ctlWhy: 0, ctlChargeFlags: 0, ctlV: 0, ctlA: 0, ctlBursts: 2, wifiFlags: 7, wifiRssi: -61, wifiSlot: 1 },
     req_bms: { type: REQ.BMS, reqId: 15 },
     req_view: { type: REQ.VIEW, reqId: 16, node: 3, signals: [{ sig: 3, periodMs: 100 }, { sig: 0, periodMs: 250 }] },
     req_view_end: { type: REQ.VIEW_END, reqId: 17, node: 0 },
@@ -86,6 +86,10 @@ const expect = {
     req_layout_put: { type: REQ.LAYOUT_PUT, reqId: 24, total: 1000, offset: 900, data: new Uint8Array([...'{"v":1}'].map((c) => c.charCodeAt(0))) },
     req_name: { type: REQ.NAME, reqId: 25, name: 'Panta Rhei' },
     req_chg_test: { type: REQ.CHG_TEST, reqId: 22, value: 30 },
+    wifi: { type: MSG.WIFI, flags: 7, rssi: -61, slot: 1, ip: '192.168.4.9', packets: 2963, decoded: 594, status: 'connected',
+            nets: [{ ssid: 'Batrium-SYS1234', flags: 1 }, { ssid: 'Boat router', flags: 1 }, { ssid: '', flags: 0 }] },
+    req_wifi_get: { type: REQ.WIFI_GET, reqId: 26 },
+    req_wifi_set: { type: REQ.WIFI_SET, reqId: 27, slot: 2, ssid: 'Boat router', pass: 'example-pass' },
 };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 for (const [name, want] of Object.entries(expect)) {
@@ -98,13 +102,13 @@ for (const name of Object.keys(V)) {                   /* truncations are reject
     let all = true;
     /* appended later: SELECTION's flags byte, BMS's 17-byte (v1.4), 23-byte (charger), 16-byte (12 V charger) and
      * 11-byte (charger control) blocks */
-    const last = name === 'selection' ? V[name].length - 1 : name === 'bms' ? V[name].length - 17 - 23 - 16 - 11 : V[name].length;
+    const last = name === 'selection' ? V[name].length - 1 : name === 'bms' ? V[name].length - 17 - 23 - 16 - 11 - 4 : V[name].length;
     for (let k = 1; k < last; k++) { try { decode(V[name].subarray(0, k)); all = false; } catch (e) { /* expected */ } }
     check(all, name + ': a truncated message decoded');
 }
 
 {
-    const c = 11;                                                             /* the charger control block */
+    const c = 11 + 4;                                                         /* the charger control block, block 5 */
     const old = decode(V.bms.subarray(0, V.bms.length - 17 - 23 - 16 - c));  /* a device from before the v1.4 block */
     check(old.serial === 0x12345678 && old.proto === 0 && old.minToEmpty === 0 && old.chgFlags === 0, 'older BMS message');
     const noChg = decode(V.bms.subarray(0, V.bms.length - 23 - 16 - c));     /* before the charger block */
@@ -115,8 +119,12 @@ for (const name of Object.keys(V)) {                   /* truncations are reject
     check(partVic.chgStatus === 2 && partVic.vicFlags === 0, 'partial 12 V charger block ignored');
     const noCtl = decode(V.bms.subarray(0, V.bms.length - c));
     check(noCtl.vicFlags === 0 && noCtl.ctlFlags === 0 && noCtl.ctlV === 0, 'BMS message without the charger control block');
-    const partCtl = decode(V.bms.subarray(0, V.bms.length - 3));
+    const partCtl = decode(V.bms.subarray(0, V.bms.length - 4 - 3));
     check(partCtl.ctlFlags === 0, 'partial charger control block ignored');
+    const no5 = decode(V.bms.subarray(0, V.bms.length - 4));
+    check(no5.ctlBursts === 0 && no5.wifiSlot === 0, 'BMS message without block 5');
+    const part5 = decode(V.bms.subarray(0, V.bms.length - 1));
+    check(part5.ctlBursts === 0 && part5.wifiFlags === 0, 'partial block 5 ignored');
 }
 
 /* ------------------------------------------------------------ fragments */

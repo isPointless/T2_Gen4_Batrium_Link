@@ -35,6 +35,7 @@ typedef struct {
     uint8_t    mask;            /* GP_SUB_* */
     uint8_t    tx_seq;
     int64_t    t_conn;          /* ms, when it connected */
+    bool       itvl_asked;      /* the normal connection interval asked for */
     gp_reasm_t rx;
 } conn_t;
 
@@ -77,6 +78,13 @@ static int req_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt 
     uint16_t len = 0;
     if (ble_hs_mbuf_to_flat(ctxt->om, frag, sizeof(frag), &len) != 0) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
     size_t n = gp_reasm_feed(&c->rx, frag, len);
+    if (n && !c->itvl_asked) {
+        /* the client's first request: its set-up (pairing, MTU, discovery) is done; only now the
+         * interval for normal use. Asked earlier, an Android tablet lost its MTU answer and
+         * never finished connecting (a bonded client's subscription is back at pairing already) */
+        c->itvl_asked = true;
+        ble_link_fast(conn, false);
+    }
     if (n && s_rx) s_rx(conn, c->rx.buf, n);
     return 0;
 }
@@ -162,6 +170,17 @@ static void make_room(uint16_t keep)
 }
 
 
+/* units of 1.25 ms; supervision timeout in 10 ms */
+void ble_link_fast(uint16_t conn, bool fast)
+{
+    struct ble_gap_upd_params p = {
+        .itvl_min = fast ? 6 : 36, .itvl_max = fast ? 12 : 48, .latency = 0, .supervision_timeout = 400,
+        .min_ce_len = 0, .max_ce_len = 0,
+    };
+    int rc = ble_gap_update_params(conn, &p);
+    if (rc) ESP_LOGW(TAG, "connection interval not asked for: %d", rc);
+}
+
 static int gap_event(struct ble_gap_event *ev, void *arg)
 {
     (void)arg;
@@ -202,6 +221,13 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
         if (ble_link_connections() < MAX_CONN) advertise();
         return 0;
 
+    case BLE_GAP_EVENT_CONN_UPDATE: {
+        struct ble_gap_conn_desc d;
+        if (ev->conn_update.status == 0 && ble_gap_conn_find(ev->conn_update.conn_handle, &d) == 0)
+            ESP_LOGI(TAG, "connection interval %u.%02u ms", d.conn_itvl * 125 / 100, (d.conn_itvl * 125) % 100);
+        return 0;
+    }
+
     case BLE_GAP_EVENT_MTU: {
         conn_t *c = find_conn(ev->mtu.conn_handle);
         if (c) c->mtu = ev->mtu.value;
@@ -229,7 +255,11 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
 
     case BLE_GAP_EVENT_ENC_CHANGE: {
         int st = ev->enc_change.status;
-        if (st == 0) { s_pair_fails = 0; ESP_LOGI(TAG, "paired / encrypted"); return 0; }
+        if (st == 0) {
+            s_pair_fails = 0;
+            ESP_LOGI(TAG, "paired / encrypted");
+            return 0;
+        }
         /* a wrong passkey makes the confirm values differ; "passkey entry failed" is also a
          * PIN dialog cancelled or closed, so it isn't counted */
         bool wrong_pin = st == BLE_HS_SM_US_ERR(BLE_SM_ERR_CONFIRM_MISMATCH) || st == BLE_HS_SM_PEER_ERR(BLE_SM_ERR_CONFIRM_MISMATCH);

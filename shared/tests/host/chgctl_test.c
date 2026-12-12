@@ -306,14 +306,109 @@ static void test_spoof_test(void)
           "Elcon profile: the Batrium's own voltage");
 }
 
+/* the Batrium's TC command (CAN A, every 2.2 s as on the boat) and the charger's status
+ * (every second) from t0 to t1; returns the spoof frames sent and when the last went out */
+static unsigned run_a(chgctl_t *s, const chgctl_cfg_t *cfg, tc_charger_t *c, uint32_t t0, uint32_t t1,
+                      float charger_a, bool charge_cmd, bool charger_on, uint32_t *t_last)
+{
+    batrium_t none; memset(&none, 0, sizeof(none));
+    chgctl_out_t o;
+    unsigned n = 0;
+    for (uint32_t t = t0; t < t1; t += 100) {
+        if (t % 2200 == 0) {
+            can_frame_t f;
+            tc_encode_command(&f, 113.6f, charge_cmd ? 15.0f : 0.0f, charge_cmd ? 0 : 1);
+            tc_on_frame(c, &f, t);
+        }
+        if (charger_on && t % 1000 == 0) charger_status(c, 0, charger_a, 0, t);
+        chgctl_tick(s, cfg, &none, false, c, t, &o);
+        CHECK(!o.send_b, "a command sent on CAN B at %u", (unsigned)t);
+        if (o.send_a) {
+            n++;
+            if (t_last) *t_last = t;
+            CHECK(o.a.id == TC_ID_STATUS && NEAR(be_tenths(o.a.data), 113.6f) && tc_tx_ok_battery_bus(&o.a), "spoof frame");
+        }
+    }
+    return n;
+}
+
+static void test_bursts_on_a(void)
+{
+    printf("charger on CAN A (Elcon profile): spoof bursts\n");
+    chgctl_cfg_t cfg; chgctl_cfg_default(&cfg);
+    cfg.spoof = true; cfg.spoof_n = 3; cfg.spoof_pause_ms = 20000; cfg.spoof_tries = 2;
+    chgctl_t s; chgctl_init(&s);
+    tc_charger_t c; tc_init(&c);
+    uint32_t last = 0;
+    /* the Batrium says stop: nothing */
+    CHECK(run_a(&s, &cfg, &c, 2200, 12000, 0, false, true, NULL) == 0 && !s.allowed, "its stop: nothing");
+    /* it says charge, the charger delivers nothing: a burst of 3, one a second, then a pause */
+    unsigned n = run_a(&s, &cfg, &c, 12000, 20000, 0, true, true, &last);
+    CHECK(n == 3 && s.bursts == 1 && s.pausing && s.allowed, "first burst: %u", n);
+    CHECK(run_a(&s, &cfg, &c, 20000, 30000, 0, true, true, NULL) == 0, "pause");
+    n = run_a(&s, &cfg, &c, 30000, 60000, 0, true, true, NULL);
+    CHECK(n == 3 && s.bursts == 2, "second burst after the pause: %u", n);
+    CHECK(run_a(&s, &cfg, &c, 60000, 120000, 0, true, true, NULL) == 0, "at most spoof_tries bursts");
+    /* it charges: tries again later, should it stop */
+    CHECK(run_a(&s, &cfg, &c, 120000, 125000, 10.0f, true, true, NULL) == 0 && s.bursts == 0, "charging: reset");
+    n = run_a(&s, &cfg, &c, 125000, 135000, 0, true, true, NULL);
+    CHECK(n == 3, "stopped charging: a new burst (%u)", n);
+    /* the charger goes (shore power off) and comes back: a new session */
+    chgctl_init(&s); tc_init(&c);
+    cfg.spoof_tries = 1;
+    CHECK(run_a(&s, &cfg, &c, 2200, 10000, 0, true, true, NULL) == 3, "session 1");
+    CHECK(run_a(&s, &cfg, &c, 10000, 40000, 0, true, false, NULL) == 0, "no charger: nothing");
+    CHECK(run_a(&s, &cfg, &c, 40000, 50000, 0, true, true, NULL) == 3, "charger back: session 2");
+    /* spoof off: nothing; and no charger heard: nothing */
+    chgctl_init(&s); tc_init(&c);
+    cfg.spoof = false;
+    CHECK(run_a(&s, &cfg, &c, 2200, 20000, 0, true, true, NULL) == 0, "spoof off");
+    cfg.spoof = true;
+    chgctl_init(&s); tc_init(&c);
+    CHECK(run_a(&s, &cfg, &c, 2200, 20000, 0, true, false, NULL) == 0, "no charger");
+    /* a burst stops at once when the Batrium says stop */
+    chgctl_init(&s); tc_init(&c);
+    cfg.spoof_n = 5; cfg.spoof_tries = 5;
+    n = run_a(&s, &cfg, &c, 2200, 4400, 0, true, true, NULL);
+    n += run_a(&s, &cfg, &c, 4400, 12000, 0, false, true, NULL);
+    CHECK(n == 2 && !s.spoofing, "stopped mid-burst: %u", n);     /* charger heard from 3.0 s: 3.0, 4.0, then stop */
+}
+
+/* WiFi data (BAT_PROTO_WIFI) is never acted on: neither the spoof voltage nor low current */
+static void test_wifi_ignored(void)
+{
+    printf("WiFi data never drives the charger control\n");
+    chgctl_cfg_t cfg; chgctl_cfg_default(&cfg);
+    cfg.on_b = true; cfg.spoof = true; cfg.v = 57.6f; cfg.a = 20; cfg.low_a = 3; cfg.low_mv = 3450;
+    chgctl_t s; chgctl_init(&s);
+    batrium_t b; batrium(&b, 2, 3600, 99.9f);                  /* a high cell, a wild voltage ... */
+    b.proto = BAT_PROTO_WIFI;                                    /* ... from WiFi */
+    tc_charger_t c; tc_init(&c);
+    charger_status(&c, 54, 0, 0, 1000);
+    chgctl_out_t o;
+    chgctl_tick(&s, &cfg, &b, true, &c, 1000, &o);
+    CHECK(!s.allowed && !s.on && !s.low, "WiFi flags taken as Native 2.0");
+    /* the Elcon set-up with WiFi data: the spoof uses the Batrium's TC command's voltage */
+    cfg.on_b = false; cfg.spoof_n = 1;
+    chgctl_init(&s); tc_init(&c);
+    can_frame_t f;
+    tc_encode_command(&f, 113.6f, 15.0f, 0);
+    tc_on_frame(&c, &f, 2000);
+    charger_status(&c, 0, 0, 0, 2000);
+    chgctl_tick(&s, &cfg, &b, true, &c, 2000, &o);
+    CHECK(o.send_a && NEAR(be_tenths(o.a.data), 113.6f), "spoof voltage %g from WiFi", (double)be_tenths(o.a.data));
+}
+
 int main(void)
 {
+    test_wifi_ignored();
     test_frames();
     test_listen_only();
     test_control();
     test_spoof_limit();
     test_batrium_command();
     test_spoof_test();
+    test_bursts_on_a();
     printf("\n%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

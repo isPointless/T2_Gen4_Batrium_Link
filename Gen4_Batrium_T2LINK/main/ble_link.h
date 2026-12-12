@@ -49,3 +49,6 @@ const char *ble_link_name(void);
 
 /* Advertise under another name from now on (the connections stay). */
 void ble_link_rename(const char *name);
+/* Connection interval: normal (45-60 ms: the app's values at 5 per second, and the radio free
+ * for WiFi in between; asked for once a client is paired) or fast (7.5-15 ms, a firmware update). */
+void ble_link_fast(uint16_t conn, bool fast);

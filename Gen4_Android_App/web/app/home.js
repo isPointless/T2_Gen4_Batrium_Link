@@ -172,12 +172,13 @@ function buildHome() {
         const defs = DEFS[c.type];
         /* efficiency: energy per distance and range may be the average of earlier runs */
         const avg = (f) => (c.type === 'efficiency' && ['whkm', 'range'].includes(f.k) ? `<em class="avg" data-avg="${f.k}" hidden>(avg)</em>` : '');
-        const v = (f, cls) => `<div class="v ${cls}"><b data-f="${f.k}">--</b><i>${esc(unitText(defs[f.k].unit))}${avg(f)}${f.k === 'sog' ? '<em class="vsign" data-sign hidden></em>' : ''}</i>` +
-            `<s>${esc(defs[f.k].label)}</s>${cls === 'big' && c.type !== 'node' && f.k === 'soc' ? '<div class="socbar"><div class="socfill"></div></div>' : ''}</div>`;
+        const bar = (f, cls) => cls === 'big' && c.type !== 'node' && f.k === 'soc';
+        const v = (f, cls) => `<div class="v ${cls}${bar(f, cls) ? ' withbar' : ''}"><b data-f="${f.k}">--</b><i>${esc(unitText(defs[f.k].unit))}${avg(f)}${f.k === 'sog' ? '<em class="vsign" data-sign hidden></em>' : ''}</i>` +
+            `<s>${esc(defs[f.k].label)}</s>${bar(f, cls) ? '<div class="socbar"><div class="socfill"></div></div>' : ''}</div>`;
         const info = c.type === 'charger' && c.fields.some((f) => ['to98', 'at98', 'full'].includes(f.k));
         el.innerHTML = `<div class="banner"></div><header><h2>${esc(c.name)}</h2>` +
             (info ? '<button class="info" aria-label="About the estimates">i</button>' : '') +
-            `<span class="chip"></span><span class="more">&#x203A;</span></header>` +
+            `<span class="chip"></span><span class="src" hidden></span><span class="more">&#x203A;</span></header>` +
             `<div class="row">${big.map((f) => v(f, 'big')).join('')}` +
             (small.length ? `<div class="v small stack">${small.map((f) => `<div><b data-f="${f.k}">--</b><i>${esc(unitText(defs[f.k].unit))}${avg(f)}</i><s>${esc(defs[f.k].label)}</s></div>`).join('')}</div>` : '') +
             `</div>` +
@@ -193,26 +194,50 @@ function buildHome() {
         el.querySelectorAll('b[data-f]').forEach((b) => { vals[b.dataset.f] = b; });
         const avgs = {};
         el.querySelectorAll('em[data-avg]').forEach((e) => { avgs[e.dataset.avg] = e; });
-        return { el, vals, avgs, socfill: el.querySelector('.socfill'), chg: el.querySelector('.chg'),
+        return { el, vals, avgs, socfill: el.querySelector('.socfill'), chg: el.querySelector('.chg'), src: el.querySelector('.src'),
                  bars: c.bars ? { port: el.querySelectorAll('.bars.port span'), stbd: el.querySelectorAll('.bars.stbd span') } : null };
     });
     boatDirty = true;
 }
 
-/* big figures as large as the card allows */
+/* big figures as large as the card allows: first an estimate from the room, then measured: a row
+ * whose figures still don't fit (longer than the estimate, a wider small column) is shrunk to fit.
+ * Run when the cards are built or resized, and whenever a card's figures change length
+ * (fitCheck), so the first real values are sized right as they are drawn. */
 function sizeCards() {
+    fitQueued = false;
     cardRt.forEach((rt, i) => {
         if (!rt) return;
         const c = cfg.cards[i], el = rt.el;
         const nBig = c.fields.filter((f) => f.big).length || 1;
         const stack = el.querySelector('.v.stack'), row = el.querySelector('.row');
-        const w = el.clientWidth - 40 - (stack ? stack.offsetWidth + 20 : 0);
+        el.classList.toggle('short', el.clientHeight < 130);      /* squeezed: side labels and the charging line go */
+        /* the small figures go only when their column really doesn't fit the card's height */
+        el.classList.remove('tight');
+        if (stack && row && stack.offsetHeight > row.clientHeight + 1) el.classList.add('tight');
+        const w = el.clientWidth - 40 - (stack && !el.classList.contains('tight') ? stack.offsetWidth + 20 : 0);
         /* the room the figures really have: the row (below the title or the fault banner) */
         const h = row ? row.clientHeight : el.clientHeight - 40;
-        const big = Math.max(20, Math.min(h * 0.62, w / (nBig * 3.6), 120));
+        let big = Math.max(20, Math.min(h * 0.62, w / (nBig * 3.6), 120));
         el.style.setProperty('--big', big.toFixed(0) + 'px');
-        el.classList.toggle('tight', el.clientHeight < 130);      /* squeezed: the small figures go */
+        if (!row) return;
+        for (let k = 0; k < 3; k++) {                             /* measured: shrink until it fits */
+            const fw = row.clientWidth / Math.max(row.scrollWidth, 1), fh = row.clientHeight / Math.max(row.scrollHeight, 1);
+            const f = Math.min(fw, fh);
+            if (f >= 0.999 || big <= 20) break;
+            big = Math.max(20, Math.floor(big * f * 0.97));
+            el.style.setProperty('--big', big + 'px');
+        }
     });
+}
+/* a card's figures changed length (the first values, "--" to "1520", a sign): size again, once per frame */
+let fitQueued = false;
+function fitCheck(rt) {
+    let sig = '';
+    for (const k in rt.vals) sig += rt.vals[k].textContent.length + ',';
+    if (sig === rt.fitSig) return;
+    rt.fitSig = sig;
+    if (!fitQueued) { fitQueued = true; requestAnimationFrame(sizeCards); }
 }
 
 function layoutHome() {
@@ -229,6 +254,11 @@ function faultBanner(id) {
     return '⚠  ' + faultInfo(worst).message + (f.length > 1 ? `  (+${f.length - 1})` : '');
 }
 
+/* where a card's data comes from: CAN (the T2 link's buses) or UDP (the WatchMon's WiFi) */
+function showSrc(rt, txt) {
+    if (rt.src.hidden !== !txt) rt.src.hidden = !txt;
+    if (txt && rt.src.textContent !== txt) rt.src.textContent = txt;
+}
 function showState(rt, st, banner) {
     stateClass(rt.el, st); stateClass(rt.mark, st); stateClass(rt.leader, st);
     const chip = rt.el.querySelector('.chip');
@@ -247,10 +277,11 @@ function renderHome() {
         if (c.type === 'node') {
             const st = nodeState(c.id);
             showState(rt, st, st === 'nolink' ? '' : faultBanner(c.id));
+            showSrc(rt, ['on', 'warn', 'fault', 'other'].includes(st) ? 'CAN' : '');
             for (const f of c.fields) { const r = nodeValue(c, f.k); setB(rt.vals[f.k], r.text, r.fresh); }
+            fitCheck(rt);
             if (rt.bars) {
-                const d = val(c.id, BARS_SIG);
-                const pct = d && d.fresh ? d.v : 0;
+                const pct = barsPct(c);
                 const n = Math.abs(pct) < 1 ? 0 : Math.min(5, Math.ceil(Math.abs(pct) / 20));
                 const toStbd = (pct > 0) !== !!c.invert;
                 for (const side of ['port', 'stbd']) {
@@ -262,7 +293,8 @@ function renderHome() {
             return;
         }
         if (c.type === 'efficiency') {
-            showState(rt, linkState === 'up' ? 'on' : 'nolink', '');
+            /* green only while the figures come from the current run; grey for the logged average */
+            showState(rt, linkState !== 'up' ? 'nolink' : effLive() ? 'on' : 'off', '');
             rt.el.querySelector('.chip').hidden = true;          /* calculated: no device state to show */
             rt.el.querySelector('.more').hidden = true;          /* and no details screen */
             for (const f of c.fields) {
@@ -270,15 +302,18 @@ function renderHome() {
                 setB(rt.vals[f.k], r.text, r.fresh);
                 if (a && a.hidden === r.avg) a.hidden = !r.avg;
             }
+            fitCheck(rt);
             return;
         }
         if (c.type === 'charger') {
             const st = chargerState(), b = link && link.bms;
             showState(rt, st, st === 'warn' ? '\u26A0  Charger: ' + chargerFaultText(b.chgStatus) : '');
+            showSrc(rt, b && (b.chgFlags & CHG_FLAG.STATUS) && linkState === 'up' ? 'CAN' : '');
             for (const f of c.fields) { const r = chgValue(f.k); setB(rt.vals[f.k], r.text, r.fresh); }
+            fitCheck(rt);
             if (rt.socfill) {
                 const soc = b && (b.have & 0x20) ? Math.max(0, Math.min(100, b.soc)) : 0;
-                rt.socfill.style.width = soc + '%';
+                rt.socfill.style.height = soc + '%';
             }
             return;
         }
@@ -289,10 +324,12 @@ function renderHome() {
         else if (st === 'warn' && chargerOn(b) && (b.chgStatus & CHG_FAULTS)) alert = '⚠  Charger: ' + chargerFaultText(b.chgStatus);
         else if (st === 'warn') alert = '⚠  ' + ((b.ctrl[2] & 0x04) ? 'Discharge limited by the BMS' : 'Charging limited by the BMS');
         showState(rt, st, alert);
+        showSrc(rt, linkState === 'up' && b && b.present ? (b.proto === 3 ? 'UDP' : 'CAN') : '');
         for (const f of c.fields) { const r = batValue(f.k); setB(rt.vals[f.k], r.text, r.fresh); }
+        fitCheck(rt);
         if (rt.socfill) {
             const soc = b && (b.have & 0x20) ? Math.max(0, Math.min(100, b.soc)) : 0;
-            rt.socfill.style.width = soc + '%';
+            rt.socfill.style.height = soc + '%';
             rt.socfill.style.background = soc < 20 ? 'var(--fault)' : soc < 40 ? 'var(--warn)' : 'var(--ok)';
         }
         renderSocBars(rt, b, chargerOn(b) && b.chgA > 0.2);

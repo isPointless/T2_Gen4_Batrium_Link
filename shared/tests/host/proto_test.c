@@ -113,6 +113,8 @@ static void build_vectors(void)
     m->u.bms.chg_flags = GP_CHG_STATUS | GP_CHG_COMMAND; m->u.bms.chg_age_ms = 350;
     m->u.bms.chg_v = 55.2f; m->u.bms.chg_a = 38.5f; m->u.bms.chg_status = GP_CHG_S_OVERTEMP;
     m->u.bms.chg_max_v = 56.0f; m->u.bms.chg_max_a = 40.0f; m->u.bms.chg_control = 0;
+    m->u.bms.ctl_bursts = 2; m->u.bms.wifi_flags = GP_WIFI_WANTED | GP_WIFI_ON | GP_WIFI_CONNECTED;
+    m->u.bms.wifi_rssi = -61; m->u.bms.wifi_slot = 1;
 
     m = vec("req_bms", GP_REQ_BMS);             m->u.req.req_id = 15;
     m = vec("req_view", GP_REQ_VIEW);
@@ -133,6 +135,16 @@ static void build_vectors(void)
     m = vec("req_layout_put", GP_REQ_LAYOUT_PUT);
     m->u.layout.req_id = 24; m->u.layout.total = 1000; m->u.layout.offset = 900; m->u.layout.n = 7; m->u.layout.data = lay;
     m = vec("req_name", GP_REQ_NAME);           m->u.name.req_id = 25; strcpy(m->u.name.name, "Panta Rhei");
+    m = vec("wifi", GP_WIFI);
+    m->u.wifi.flags = GP_WIFI_WANTED | GP_WIFI_ON | GP_WIFI_CONNECTED; m->u.wifi.rssi = -61; m->u.wifi.slot = 1;
+    m->u.wifi.ip[0] = 192; m->u.wifi.ip[1] = 168; m->u.wifi.ip[2] = 4; m->u.wifi.ip[3] = 9;
+    m->u.wifi.packets = 2963; m->u.wifi.decoded = 594; strcpy(m->u.wifi.status, "connected");
+    m->u.wifi.n = 3;
+    strcpy(m->u.wifi.net[0].ssid, "Batrium-SYS1234"); m->u.wifi.net[0].flags = GP_WIFI_NET_PASS;
+    strcpy(m->u.wifi.net[1].ssid, "Boat router"); m->u.wifi.net[1].flags = GP_WIFI_NET_PASS;
+    m = vec("req_wifi_get", GP_REQ_WIFI_GET);   m->u.req.req_id = 26;
+    m = vec("req_wifi_set", GP_REQ_WIFI_SET);
+    m->u.wifi_set.req_id = 27; m->u.wifi_set.slot = 2; strcpy(m->u.wifi_set.ssid, "Boat router"); strcpy(m->u.wifi_set.pass, "example-pass");
 }
 
 static void hex(const uint8_t *b, size_t n, char *out)
@@ -249,7 +261,32 @@ static void test_bms_ctl(void)
     CHECK(n && gp_decode(b, n, &d) && d.u.bms.ctl_flags == (GP_CTL_BUS_B | GP_CTL_ON | GP_CTL_LOW) && d.u.bms.ctl_charge_flags == 2 &&
           d.u.bms.ctl_v == 57.6f && d.u.bms.ctl_a == 3.0f, "round trip");
     CHECK(gp_decode(b, n - GP_BMS_CTL_BLOCK, &d) && d.u.bms.ctl_flags == 0 && d.u.bms.ctl_v == 0, "older message: no block");
-    CHECK(gp_decode(b, n - 3, &d) && d.u.bms.ctl_flags == 0, "partial block ignored");
+    CHECK(gp_decode(b, n - GP_BMS_WIFI_BLOCK - 3, &d) && d.u.bms.ctl_flags == 0, "partial block ignored");
+}
+
+/* BMS block 5 (since 1.5.0), WIFI_SET's limits */
+static void test_wifi(void)
+{
+    printf("WiFi: BMS block 5, WIFI_SET limits\n");
+    gp_msg_t m, d;
+    uint8_t b[GP_MAX_MSG];
+    memset(&m, 0, sizeof(m));
+    m.type = GP_BMS;
+    m.u.bms.ctl_flags = GP_CTL_PAUSE; m.u.bms.ctl_bursts = 3; m.u.bms.wifi_flags = GP_WIFI_ON; m.u.bms.wifi_rssi = -70; m.u.bms.wifi_slot = 2;
+    size_t n = gp_encode(&m, b, sizeof(b));
+    CHECK(n && gp_decode(b, n, &d) && d.u.bms.ctl_flags == GP_CTL_PAUSE && d.u.bms.ctl_bursts == 3 && d.u.bms.wifi_rssi == -70 &&
+          d.u.bms.wifi_slot == 2, "block 5 round trip");
+    CHECK(gp_decode(b, n - GP_BMS_WIFI_BLOCK, &d) && d.u.bms.ctl_flags == GP_CTL_PAUSE && d.u.bms.ctl_bursts == 0 &&
+          d.u.bms.wifi_flags == 0, "older message: no block 5");
+    CHECK(gp_decode(b, n - 1, &d) && d.u.bms.wifi_slot == 0 && d.u.bms.ctl_bursts == 0, "partial block 5 ignored");
+    /* WIFI_SET: a password of 64 is taken, 65 refused (not cut) */
+    uint8_t q[200] = { GP_REQ_WIFI_SET, 1, 1, 4, 'b', 'o', 'a', 't', 64 };
+    memset(q + 9, 'p', 65);
+    CHECK(gp_decode(q, 9 + 64, &d) && strlen(d.u.wifi_set.pass) == 64 && strcmp(d.u.wifi_set.ssid, "boat") == 0, "64-byte password");
+    q[8] = 65;
+    CHECK(!gp_decode(q, 9 + 65, &d), "65-byte password taken");
+    q[3] = 33;
+    CHECK(!gp_decode(q, 4 + 33 + 1, &d), "33-byte SSID taken");
 }
 
 static void test_malformed(void)
@@ -264,7 +301,7 @@ static void test_malformed(void)
         size_t n = gp_encode(&V[i].m, b, sizeof(b));
         bool all = true;
         /* SELECTION's last byte (flags) was appended later: without it, it's an older device's message */
-        size_t last = V[i].m.type == GP_SELECTION ? n - 1 : V[i].m.type == GP_BMS ? n - GP_BMS_V14_BLOCK - GP_BMS_CHG_BLOCK - GP_BMS_VIC_BLOCK - GP_BMS_CTL_BLOCK : n;   /* appended blocks */
+        size_t last = V[i].m.type == GP_SELECTION ? n - 1 : V[i].m.type == GP_BMS ? n - GP_BMS_V14_BLOCK - GP_BMS_CHG_BLOCK - GP_BMS_VIC_BLOCK - GP_BMS_CTL_BLOCK - GP_BMS_WIFI_BLOCK : n;   /* appended blocks */
         for (size_t k = 1; k < last; k++) if (gp_decode(b, k, &m)) all = false;
         CHECK(all, "%s: a truncated message decoded", V[i].name);
         b[n] = 0xEE;                                        /* trailing bytes: newer version */
@@ -347,6 +384,7 @@ int main(int argc, char **argv)
     test_info_ids();
     test_bms_victron();
     test_bms_ctl();
+    test_wifi();
     test_malformed();
     printf("\n%d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

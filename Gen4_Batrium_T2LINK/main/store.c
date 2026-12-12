@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
@@ -18,7 +19,7 @@ static const char *TAG = "store";
 #define KEY_NAME    "name"
 #define WRITE_GAP_MS 1000                    /* flash writes of the layout at most this often */
 
-static uint8_t  s_in[GP_LAYOUT_MAX];         /* the layout being received (request task only) */
+static uint8_t  s_in[GP_LAYOUT_MAX] EXT_RAM_BSS_ATTR;         /* the layout being received (request task only) */
 static uint16_t s_in_total, s_in_next;
 static uint16_t s_in_conn;
 static bool     s_in_active;
@@ -56,7 +57,7 @@ static bool layout_ok(const uint8_t *b, size_t n)
 
 static uint8_t layout_write(const uint8_t *b, size_t n, bool *done, char *why, size_t why_len)
 {
-    static uint8_t cur[GP_LAYOUT_MAX];
+    static uint8_t cur[GP_LAYOUT_MAX] EXT_RAM_BSS_ATTR;
     size_t cur_n = store_layout_get(cur, sizeof(cur));
     if (cur_n == n && (n == 0 || memcmp(cur, b, n) == 0)) { *done = true; return GP_OK; }   /* unchanged: no write */
     nvs_stats_t ns;

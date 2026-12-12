@@ -10,6 +10,7 @@
 #include "remote.h"
 
 #include <string.h>
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -27,6 +28,7 @@
 #include "monitor.h"
 #include "ota.h"
 #include "store.h"
+#include "wifi_link.h"
 
 static const char *TAG = "remote";
 
@@ -270,6 +272,7 @@ static bool locked_setting(uint8_t id)
     case GP_SET_CAN_KBIT: case GP_SET_BMS_KBIT: case GP_SET_BMS_BASE:
     case GP_SET_CHG_BUS: case GP_SET_CHG_V: case GP_SET_CHG_A: case GP_SET_CHG_LOW_A: case GP_SET_CHG_LOW_MV:
     case GP_SET_SPOOF: case GP_SET_SPOOF_V: case GP_SET_SPOOF_A: case GP_SET_CHG_ON:
+    case GP_SET_SPOOF_N: case GP_SET_SPOOF_PAUSE_S: case GP_SET_SPOOF_TRIES: case GP_SET_WIFI:
     case GP_SET_BLE_PIN:
     /* sleep: kept awake for good, the T2 link drains the boat's battery */
     case GP_SET_SLEEP_ON: case GP_SET_SLEEP_IDLE_S: case GP_SET_SLEEP_CONN:
@@ -288,7 +291,8 @@ static bool refused_by_lock(const gp_msg_t *q)
         return true;
     }
     if (!g_cfg.ble_lock) return false;
-    if ((q->type == GP_REQ_SET && locked_setting(q->u.req.setting)) || q->type == GP_REQ_NAME || q->type == GP_REQ_CHG_TEST) {
+    if ((q->type == GP_REQ_SET && locked_setting(q->u.req.setting)) || q->type == GP_REQ_NAME || q->type == GP_REQ_CHG_TEST ||
+        q->type == GP_REQ_WIFI_SET) {
         snprintf(s_why, sizeof(s_why), "locked: change it over USB");
         return true;
     }
@@ -300,7 +304,7 @@ static bool writes_flash(const gp_msg_t *q)
 {
     switch (q->type) {
     case GP_REQ_NODE_ADD: case GP_REQ_NODE_DEL: case GP_REQ_SIG_SET: case GP_REQ_SIG_DEL:
-    case GP_REQ_SIG_CLEAR: case GP_REQ_RESYNC: case GP_REQ_NAME:
+    case GP_REQ_SIG_CLEAR: case GP_REQ_RESYNC: case GP_REQ_NAME: case GP_REQ_WIFI_SET:
         return true;
     case GP_REQ_SET:
         return app_setting(q->u.req.setting) && app_setting_get(q->u.req.setting) != q->u.req.value;
@@ -458,17 +462,21 @@ static uint8_t execute(const gp_msg_t *q)
         return bms_charger_test(q->u.req.value, s_why, sizeof(s_why));
 
     case GP_REQ_OTA_BEGIN:
-        return ota_begin(s_conn, q->u.req.value, s_why, sizeof(s_why));
+    {
+        uint8_t st = ota_begin(s_conn, q->u.req.value, s_why, sizeof(s_why));
+        if (st == GP_OK) ble_link_fast(s_conn, true);              /* back to normal when it ends */
+        return st;
+    }
     case GP_REQ_OTA_DATA:
         return ota_data(s_conn, q->u.ota.offset, q->u.ota.data, q->u.ota.n, s_why, sizeof(s_why));
     case GP_REQ_OTA_END:
         return ota_end(s_conn, s_why, sizeof(s_why));
     case GP_REQ_OTA_ABORT:
-        if (ota_owned_by(s_conn)) ota_abort();
+        if (ota_owned_by(s_conn)) { ota_abort(); ble_link_fast(s_conn, false); }
         return GP_OK;
 
     case GP_REQ_LAYOUT_GET: {
-        static uint8_t lay[GP_LAYOUT_MAX];               /* request task only */
+        static uint8_t lay[GP_LAYOUT_MAX] EXT_RAM_BSS_ATTR;               /* request task only */
         size_t len = store_layout_get(lay, sizeof(lay));
         for (size_t off = 0; off < len; off += GP_LAYOUT_CHUNK) {
             memset(&m, 0, sizeof(m));
@@ -496,6 +504,40 @@ static uint8_t execute(const gp_msg_t *q)
             ble_link_rename(name);                      /* at once; the connections stay */
         }
         return st;
+    }
+
+    case GP_REQ_WIFI_GET: {
+        wifi_link_state_t w;
+        wifi_link_state(&w);
+        memset(&m, 0, sizeof(m));
+        m.type = GP_WIFI;
+        m.u.wifi.flags = (w.wanted ? GP_WIFI_WANTED : 0) | (w.running ? GP_WIFI_ON : 0) | (w.connected ? GP_WIFI_CONNECTED : 0);
+        m.u.wifi.rssi = w.connected ? w.rssi : 0;
+        m.u.wifi.slot = w.connected ? w.slot : 0;
+        if (w.connected) memcpy(m.u.wifi.ip, &w.ip, 4);
+        m.u.wifi.packets = w.packets;
+        m.u.wifi.decoded = w.decoded;
+        strlcpy(m.u.wifi.status, w.connected ? (w.src ? "connected, WatchMon heard" : "connected, no WatchMon heard yet")
+                                 : w.why ? w.why : "off", sizeof(m.u.wifi.status));
+        m.u.wifi.n = GP_WIFI_NETS;
+        for (int i = 0; i < GP_WIFI_NETS; i++) {          /* the names only: passwords never leave the device */
+            bool pw = false;
+            if (wifi_link_net_get(i, m.u.wifi.net[i].ssid, &pw)) m.u.wifi.net[i].flags = pw ? GP_WIFI_NET_PASS : 0;
+            else m.u.wifi.net[i].ssid[0] = '\0';
+        }
+        reply(&m);
+        return GP_OK;
+    }
+    case GP_REQ_WIFI_SET: {
+        int slot = q->u.wifi_set.slot - 1;
+        bool ok = q->u.wifi_set.ssid[0] ? wifi_link_net_set(slot, q->u.wifi_set.ssid, q->u.wifi_set.pass) : wifi_link_net_del(slot);
+        if (!ok) {
+            snprintf(s_why, sizeof(s_why), "network 1-3; name 1-32, password none or 8-64");
+            return GP_E_RANGE;
+        }
+        ESP_LOGI(TAG, "WiFi network %d %s over BLE", slot + 1, q->u.wifi_set.ssid[0] ? "saved" : "deleted");
+        remote_notify_event(GP_EV_CONFIG, 0);
+        return GP_OK;
     }
 
     case GP_REQ_VIEW: {

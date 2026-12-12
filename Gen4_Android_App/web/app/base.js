@@ -19,6 +19,7 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let bmsRxT = Date.now();                     /* when the last BMS message came (its age counts on from there) */
 const clone = (x) => JSON.parse(JSON.stringify(x));
 /* stored JSON that may be damaged: the fallback instead of an app that doesn't start */
 function stored(key, fallback) {
@@ -97,7 +98,20 @@ const EFF_TAUS = [10, 15, 20, 30, 45, 60, 90, 120], EFF_TAU_DEF = 60;
 /* poll periods offered; the T2 link polls nothing faster than 200 ms for an app */
 const RATES = [200, 500, 1000, 2000, 5000];
 /* the bars under a card (and arrows in the drawing): thrust direction from the demand */
-const BARS_SIG = 'trq_dem_pct', BARS_MS = 200;
+/* direction bars: from the torque demand (%), or from the actual torque against the highest
+ * torque seen (learnt per controller, kept on this tablet: cfg.barsPeak) */
+const BARS_SIG = 'trq_dem_pct', BARS_TRQ = 'trq_act', BARS_MS = 200, BARS_PEAK_MIN = 0.5;
+const barsSig = (c) => (c.barsSrc === 'trq' ? BARS_TRQ : BARS_SIG);
+/* the bars' fill, -100..100 %: the demand, or the torque against its learnt peak */
+function barsPct(c) {
+    const d = val(c.id, barsSig(c));
+    if (!d || !d.fresh) return 0;
+    if (c.barsSrc !== 'trq') return d.v;
+    const pk = cfg.barsPeak[c.id] || BARS_PEAK_MIN, a = Math.abs(d.v);
+    if (a > pk * 1.02) { cfg.barsPeak[c.id] = Math.round(a * 100) / 100; barsDirty = true; }
+    return 100 * d.v / Math.max(pk, a);
+}
+let barsDirty = false;
 
 /* ---------------------------------------------------------------- settings (this tablet) */
 
@@ -119,6 +133,7 @@ const DEFAULT_CARDS = () => [
 const DEFAULTS = { boatName: 'GEN4 BOAT', pwr: 'kW', spd: 'kmh', gps: true, brightness: -1, t2addr: '', t2name: '', advanced: false,
     nav: { kmh: 7, eta: 'fixed', reroute: true, draft: 0, beam: 0, air: 0, margin: 0.1 },
     cardFit: 'fit',             /* more cards than fit: 'fit' (smaller) or 'scroll' */
+    barsPeak: {},               /* direction bars from torque: the highest torque seen per node ID, Nm */
     sleepMin: 3,                /* screen sleep after this many minutes without touch and without boat activity; 0 = never */
     layers: { names: true, roads: true, bridges: true, buildings: true, landuse: true } };
 
@@ -143,6 +158,7 @@ const cfg = (() => {
     }
     delete c.mainNode; delete c.bowNode; delete c.bowInvert;
     c.nav = Object.assign({}, DEFAULTS.nav, s.nav || {});
+    c.barsPeak = Object.assign({}, s.barsPeak && typeof s.barsPeak === 'object' ? s.barsPeak : {});
     delete c.nav.courseUp;                                      /* 1.3.3: chosen on the map while navigating */
     for (const x of c.cards) if (x.type === 'charger' && !x.v12) {     /* 1.3.2: the 12 V charger on the charger card */
         x.v12 = 1;

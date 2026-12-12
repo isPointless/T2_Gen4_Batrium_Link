@@ -333,7 +333,6 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) = main.post {
             if (g != gatt) return@post
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
                 if (!g.requestMtu(WANT_MTU)) g.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 fail(g, if (status == 0) "disconnected" else "connection lost ($status)")
@@ -368,6 +367,11 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
             if (g != gatt) return@post
             if (status != BluetoothGatt.GATT_SUCCESS) return@post fail(g, "notifications refused ($status)")
             Log.i(TAG, "open: $address mtu $mtu")
+            // only now, with the set-up done (an interval change during the MTU exchange can lose its
+            // answer): balanced, 30-50 ms. The values come 5 times a second; the T2 link asks for
+            // 45-60 ms itself and shares its radio with WiFi (the Batrium) in between. A firmware
+            // update gets a fast interval from the T2 link for its duration.
+            g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
             report("open")
         }.let {}
 

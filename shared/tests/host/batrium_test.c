@@ -51,68 +51,6 @@ static can_frame_t frn(uint32_t id, const uint8_t *d, uint8_t dlc)
 
 static void put_f32(uint8_t *p, float v) { uint32_t u; memcpy(&u, &v, 4); p[0] = (uint8_t)u; p[1] = (uint8_t)(u >> 8); p[2] = (uint8_t)(u >> 16); p[3] = (uint8_t)(u >> 24); }
 
-static void test_v14(void)
-{
-    static batrium_t b;
-    printf("WatchMon CAN v1.4 (fixed identifiers)\n");
-
-    /* 7+ cell monitors send consecutive IDs: must not look like a Native 2.0 base */
-    batrium_init(&b, 0);
-    const uint8_t cm[8] = { 0x48, 0x0D, 0x52, 0x0D, 61, 60, 0, 1 };
-    for (uint32_t n = 1; n <= 12; n++) { can_frame_t f = frn(0x001D1100u + n, cm, 8); batrium_on_frame(&b, &f, 1); }
-    CHECK(b.base == 0 && b.proto == BAT_PROTO_UNKNOWN, "cell monitors taken for a Native 2.0 base 0x%08X", (unsigned)b.base);
-
-    const uint8_t cells[6] = { 0x48, 0x0D, 0x5C, 0x0D, 4, 11 };                 /* 3400 / 3420 mV */
-    const uint8_t temps[8] = { 55, 66, 2, 8, 60, 70, 1, 9 };                     /* 15 / 26 degC */
-    const uint8_t byp[7]   = { 0, 40, 3, 5, 1, 2, 3 };                           /* initial 1, final 2, in bypass 3 */
-    uint8_t shunt[8] = { 177, 63, 0x2A, 0x15, 0, 0, 0, 0 };                      /* 78.5 %, 23 degC, 54.18 V */
-    put_f32(&shunt[4], -22750.0f);                                               /* -22.75 A */
-    const uint8_t sup[6]   = { 0x38, 0x05, 65, 0x01, 0, 62 };                    /* 13.36 V, 25 degC */
-    uint8_t tfull[6] = { 0 }, tempty[6] = { 0 }, cap[8];
-    tfull[4] = 90;                                                               /* 90 min */
-    tempty[4] = 0x2C; tempty[5] = 0x01;                                          /* 300 min */
-    put_f32(&cap[0], 50000.0f); put_f32(&cap[4], 250000.0f);                     /* 50 Ah to full, 250 Ah left */
-    const uint8_t crit[8]  = { 0, 0x03, 0x00, 0x00, 0, 0x01, 0x02, 0x04 };       /* OK; warning on: high cell V, low SoC */
-    const uint8_t therm[4] = { 0, 0x00, 0, 0x13 };                               /* cool on */
-    const uint8_t chg[8]   = { 0, 0x45, 0xB0, 0x04, 0x88, 0x13, 0x18, 0x15 };    /* on, low power, cells in bypass */
-    const uint8_t dis[6]   = { 0, 0x01, 0xD0, 0x07, 0, 0 };
-
-    struct { uint32_t id; const uint8_t *d; uint8_t n; } fs[] = {
-        { 0x00111100, cells, 6 }, { 0x00111200, temps, 8 }, { 0x00111300, byp, 7 }, { 0x00111500, shunt, 8 },
-        { 0x00111600, sup, 6 }, { 0x00111700, tfull, 6 }, { 0x00111800, tempty, 6 }, { 0x00111900, cap, 8 },
-        { 0x00140100, crit, 8 }, { 0x00120200, therm, 4 },                       /* the summary's 0x0012xx00 too */
-        { 0x00140300, chg, 8 }, { 0x00140400, dis, 6 },
-    };
-    for (size_t i = 0; i < sizeof(fs) / sizeof(fs[0]); i++) {
-        can_frame_t f = frn(fs[i].id, fs[i].d, fs[i].n);
-        CHECK(batrium_on_frame(&b, &f, 100), "0x%08X not decoded", (unsigned)fs[i].id);
-    }
-    CHECK(b.proto == BAT_PROTO_V14 && b.base == 0, "protocol %u", b.proto);
-    CHECK(b.cell_min_mv == 3400 && b.cell_max_mv == 3420 && b.cell_min_no == 4 && b.cell_max_no == 11, "cells");
-    CHECK(!(b.have2 & BAT_HAVE2_CELL_AVG) && !(b.have2 & BAT_HAVE2_TEMP_AVG) && !(b.have2 & BAT_HAVE2_SOH), "no averages / SoH in v1.4");
-    CHECK(b.temp_min == 15 && b.temp_max == 26 && b.temp_min_no == 2 && b.temp_max_no == 8, "temps");
-    CHECK(b.bypass == 3 && b.bypass_initial == 1 && b.bypass_final == 2, "bypass");
-    CHECK(NEAR(b.soc, 78.5f) && b.shunt_temp == 23 && NEAR(b.voltage, 54.18f) && NEAR(b.current, -22.75f),
-          "shunt %g %% %d C %g V %g A", (double)b.soc, b.shunt_temp, (double)b.voltage, (double)b.current);
-    CHECK(NEAR(b.supply_v, 13.36f) && b.ambient_temp == 25, "supervisor");
-    CHECK(b.min_to_full == 90 && b.min_to_empty == 300 && (b.have2 & BAT_HAVE2_TIME), "time estimates");
-    CHECK(NEAR(b.remaining_ah, 250.0f) && NEAR(b.nominal_ah, 300.0f) && (b.have2 & BAT_HAVE2_CAPACITY), "capacity");
-    CHECK(b.flags[BAT_FLAG_CRITICAL] == BAT_F_ON && b.warn[0] == 1 && b.warn[1] == BAT_MON1_HIGH_CELL_V && b.warn[2] == 0x04, "critical / warning");
-    CHECK(b.flags[BAT_FLAG_COOL] == BAT_F_ON && b.flags[BAT_FLAG_HEAT] == 0, "thermal");
-    CHECK(b.flags[BAT_FLAG_CHARGE] == (BAT_F_ON | BAT_F_LIMITED) && b.flags[BAT_FLAG_BALANCE] == BAT_F_ON, "charging");
-    CHECK(b.flags[BAT_FLAG_DISCHARGE] == BAT_F_ON && b.target_raw[3] == 2000 && b.target_raw[0] == 5400 && b.target_raw[1] == 1200, "targets");
-
-    /* once v1.4 is detected, Native 2.0 frames are ignored, and the other way round */
-    feed_all(&b, BASE, 200);
-    CHECK(b.base == 0 && b.cell_max_mv == 3420, "Native 2.0 frames taken while v1.4");
-    batrium_init(&b, 0);
-    feed_all(&b, BASE, 10);
-    feed_all(&b, BASE, 10 + BAT_DETECT_SETTLE_MS);
-    can_frame_t f = frn(0x00111500, shunt, 8);
-    CHECK(b.proto == BAT_PROTO_NATIVE2 && !batrium_on_frame(&b, &f, 11 + BAT_DETECT_SETTLE_MS), "v1.4 frame taken while Native 2.0");
-    CHECK(strcmp(batrium_proto_name(BAT_PROTO_V14), "WatchMon CAN v1.4") == 0, "name");
-}
-
 static void test_charger(void)
 {
     static tc_charger_t c;
@@ -143,8 +81,116 @@ static void test_charger(void)
     CHECK(b.base == 0 && b.frames == 0 && b.proto == BAT_PROTO_UNKNOWN, "charger taken as Batrium");
 }
 
+static void udp_head(uint8_t *p, uint16_t type, bool swapped)
+{
+    memset(p, 0, 96);
+    p[0] = 0x3A;
+    p[1] = swapped ? (uint8_t)(type >> 8) : (uint8_t)type; p[2] = swapped ? (uint8_t)type : (uint8_t)(type >> 8);   /* little-endian */
+    p[3] = 0x2C;
+    p[4] = 0x34; p[5] = 0x12;                                       /* system ID 0x1234 */
+}
+
+static void test_udp(void)
+{
+    printf("WiFi UDP\n");
+    static batrium_t b;
+    batrium_init(&b, 0);
+    uint8_t p[96];
+    /* combined status rapid: cells, temps, shunt */
+    udp_head(p, BAT_UDP_RAPID, false);
+    p[8] = 0xE9; p[9] = 0x0C; p[10] = 0xEE; p[11] = 0x0C; p[12] = 2; p[13] = 1;     /* 3305 / 3310 mV */
+    p[14] = 42; p[15] = 43; p[16] = 25; p[17] = 1;                                    /* 2 / 3 degC */
+    p[28] = 0xEC; p[29] = 0x0C; p[30] = 42; p[33] = 4;
+    p[40] = 0x90; p[41] = 0x29;                                                       /* 10640: 106.40 V */
+    put_f32(p + 42, -12500.0f);                                                       /* -12.5 A */
+    CHECK(batrium_udp_type(p, 48) == BAT_UDP_RAPID, "type");
+    CHECK(!batrium_on_udp(&b, p, 47, 10), "short packet taken");
+    CHECK(batrium_on_udp(&b, p, 48, 10) && b.proto == BAT_PROTO_WIFI && b.udp_system == 0x1234, "rapid");
+    CHECK(b.cell_min_mv == 3305 && b.cell_max_mv == 3310 && b.cell_avg_mv == 3308 && b.cell_min_no == 2, "cells");
+    CHECK(b.temp_min == 2 && b.temp_max == 3 && b.temp_avg == 2 && b.bypass == 4, "temps");
+    CHECK(NEAR(b.voltage, 0.0f) && !(b.have & BAT_HAVE_SHUNT), "rapid's shunt not taken (zero on the boat)");
+    CHECK(batrium_alive(&b, 100, 3000), "alive");
+    /* the type is little-endian: big-endian is another type */
+    udp_head(p, BAT_UDP_RAPID, true);
+    CHECK(batrium_udp_type(p, 48) == 0x333E && !batrium_on_udp(&b, p, 48, 15), "big-endian type taken");
+    udp_head(p, 0x3E5A, false);
+    CHECK(!batrium_on_udp(&b, p, 48, 15), "the document's older rapid type taken");
+    /* discovery: versions, flags */
+    udp_head(p, BAT_UDP_DISCO, false);
+    p[16] = 0x18; p[18] = 0x90; p[19] = 0x01; p[26] = 1; p[27] = 2; p[28] = 4; p[30] = 1;
+    p[31] = 0xE8; p[32] = 0x0C; p[33] = 0xF2; p[34] = 0x0C; p[35] = 0xED; p[36] = 0x0C;   /* 3304 / 3314 / 3309 mV */
+    p[37] = 41; p[41] = 170;                                                           /* 1 degC, SoC 80 % */
+    p[42] = 0x8A; p[43] = 0x29;                                                        /* 106.34 V */
+    put_f32(p + 44, 3200.0f);                                                          /* +3.2 A */
+    CHECK(!batrium_on_udp(&b, p, 47, 30), "short disco taken");
+    CHECK(batrium_on_udp(&b, p, 50, 30), "disco");
+    CHECK(b.fw_version == 0x18 && b.hw_version == 400, "versions");
+    CHECK(b.cell_min_mv == 3304 && b.cell_max_mv == 3314 && b.cell_avg_mv == 3309 && b.temp_min == 1, "disco cells");
+    CHECK(NEAR(b.soc, 80.0f) && NEAR(b.voltage, 106.34f) && NEAR(b.current, 3.2f), "disco SoC %g, %g V %g A", (double)b.soc,
+          (double)b.voltage, (double)b.current);
+    CHECK(b.flags[BAT_FLAG_CRITICAL] == BAT_F_ON && b.flags[BAT_FLAG_CHARGE] == (BAT_F_ON | BAT_F_LIMITED) &&
+          b.flags[BAT_FLAG_DISCHARGE] == BAT_F_ON && b.flags[BAT_FLAG_COOL] == BAT_F_ON && !b.flags[BAT_FLAG_HEAT], "flags");
+    /* not a WatchMon packet; an unknown type */
+    p[0] = 'x';
+    CHECK(batrium_udp_type(p, 50) == 0 && !batrium_on_udp(&b, p, 50, 40), "other packet");
+    udp_head(p, 0x4232, false);
+    CHECK(batrium_udp_type(p, 50) == 0x4232 && !batrium_on_udp(&b, p, 50, 40), "unknown type");
+    /* the boat's WatchMon (firmware 3588), as recorded 2026-12 */
+    {
+        static const uint8_t disco[50] = {
+            0x3A,0x32,0x57,0x2C,0x29,0x08,0xE1,0x87,0x53,0x59,0x53,0x32,0x30,0x38,0x39,0x00,
+            0x04,0x0E,0x06,0x0E,0xEE,0x5F,0x1D,0x6B,0x01,0x00,0x01,0x00,0x04,0x01,0x00,0xE9,
+            0x0C,0xF8,0x0C,0xF0,0x0C,0x2B,0x20,0x3E,0x01,0xA4,0x8F,0x29,0x81,0x98,0x25,0xC2,0x02,0x07 };
+        static const uint8_t rapid[48] = {
+            0x3A,0x33,0x3E,0x2C,0x29,0x08,0xE1,0x87,0xE9,0x0C,0xF8,0x0C,0x12,0x0D,0x2A,0x2C,
+            0x19,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x31,0x32,0x11,0x01,0xF0,0x0C,0x2B,0x00,
+            0x00,0x00,0x00,0x20,0x20,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00 };
+        static const uint8_t fast4[50] = {
+            0x3A,0x34,0x3F,0x2C,0x29,0x08,0xE1,0x87,0x6E,0x09,0x30,0x4C,0x8F,0x29,0x89,0xC0,
+            0x25,0xC2,0x6B,0x15,0x8D,0xC0,0x2B,0x1E,0xA4,0x02,0x6C,0xFA,0x78,0x47,0x65,0x31,
+            0x53,0x48,0xFF,0xFF,0x36,0x32,0x02,0x00,0x00,0x00,0x3B,0x52,0x49,0x3F,0x00,0xAD,0x36,0xBF };
+        batrium_init(&b, 0);
+        CHECK(batrium_on_udp(&b, disco, 50, 100) && batrium_on_udp(&b, rapid, 48, 110) && batrium_on_udp(&b, fast4, 50, 120),
+              "boat: all three decoded");
+        CHECK(NEAR(b.soc, 77.0f) && NEAR(b.voltage, 106.39f) && fabsf(b.current + 0.0414f) < 0.001f, "boat: %g %% %g V %g A",
+              (double)b.soc, (double)b.voltage, (double)b.current);
+        CHECK(b.cell_min_mv == 3305 && b.cell_max_mv == 3320 && b.cell_avg_mv == 3312 && b.cell_min_no == 18 &&
+              b.cell_max_no == 13, "boat: cells");
+        CHECK(b.temp_min == 2 && b.temp_max == 4 && b.temp_avg == 3, "boat: temps %d %d %d", b.temp_min, b.temp_max, b.temp_avg);
+        CHECK(b.flags[BAT_FLAG_CRITICAL] == BAT_F_ON && b.flags[BAT_FLAG_CHARGE] == 0 && b.flags[BAT_FLAG_DISCHARGE] == BAT_F_ON &&
+              b.flags[BAT_FLAG_HEAT] == BAT_F_ON, "boat: too cold to charge, heating");
+        CHECK(fabsf(b.remaining_ah - 216.26f) < 0.05f && fabsf(b.nominal_ah - 280.0f) < 0.1f, "boat: %g / %g Ah",
+              (double)b.remaining_ah, (double)b.nominal_ah);
+        CHECK(b.fw_version == 3588 && b.hw_version == 3590 && b.udp_system == 0x0829, "boat: versions, system");
+    }
+    /* the source switches: Native 2.0 on CAN wins while fresh, WiFi again once CAN is quiet */
+    {
+        static const uint8_t z8[8] = { 0 };
+        batrium_init(&b, 0x0A);                                      /* base set: no detection wait */
+        udp_head(p, BAT_UDP_DISCO, false); p[41] = 170;
+        CHECK(batrium_on_udp(&b, p, 50, 1000) && b.proto == BAT_PROTO_WIFI && NEAR(b.soc, 80.0f), "WiFi first");
+        can_frame_t f = fr(0x0E, z8); f.ext = false;                 /* base + 4: shunt */
+        CHECK(batrium_on_frame(&b, &f, 1100) && b.proto == BAT_PROTO_NATIVE2 && !(b.have & BAT_HAVE_STATE),
+              "CAN takes over, WiFi's SoC forgotten");
+        CHECK(!batrium_on_udp(&b, p, 50, 1200) && b.proto == BAT_PROTO_NATIVE2, "WiFi while CAN is fresh");
+        CHECK(batrium_on_udp(&b, p, 50, 1100 + BAT_CAN_FRESH_MS) && b.proto == BAT_PROTO_WIFI && (b.have & BAT_HAVE_SHUNT),
+              "WiFi again once CAN is quiet");
+        CHECK(!(b.have & BAT_HAVE_TARGETS), "CAN's values forgotten");
+    }
+    /* CAN Native 2.0 data wins */
+    batrium_init(&b, 0x0A);
+    {
+        static const uint8_t z8[8] = { 0 };
+        can_frame_t f = fr(0x0B, z8); f.ext = false;
+        CHECK(batrium_on_frame(&b, &f, 40), "Native 2.0 frame");
+    }
+    udp_head(p, BAT_UDP_RAPID, false);
+    CHECK(!batrium_on_udp(&b, p, 48, 50) && b.frames == 1, "UDP over fresh Native 2.0");
+}
+
 int main(void)
 {
+    test_udp();
     static batrium_t b;
 
     printf("base address detection\n");
@@ -152,11 +198,13 @@ int main(void)
     const uint8_t z[8] = { 0 };
     can_frame_t noise = fr(0x18FF50E5u, z);                    /* some other device */
     CHECK(!batrium_on_frame(&b, &noise, 1), "noise taken");
-    can_frame_t std = fr(BASE + 1, z); std.ext = false;
-    CHECK(!batrium_on_frame(&b, &std, 1) && b.base == 0, "standard frame taken");
+    can_frame_t std4 = fr(BASE + 4, z); std4.ext = false;            /* a standard frame: not part of an extended run */
+    batrium_on_frame(&b, &std4, 1);
     can_frame_t f1 = fr(BASE + 1, z), f4 = fr(BASE + 4, z), f7 = fr(BASE + 7, z);
     batrium_on_frame(&b, &f7, 2);
     batrium_on_frame(&b, &f1, 3);
+    batrium_on_frame(&b, &f7, 3 + BAT_DETECT_SETTLE_MS);
+    CHECK(b.base == 0, "standard +4 counted for an extended base");
     CHECK(b.base == 0, "found with two of three");
     batrium_on_frame(&b, &f4, 4);
     CHECK(b.base == 0, "decided before the settle time");
@@ -196,6 +244,37 @@ int main(void)
     }
     CHECK(r.base == 11, "base 11 next to the preferred one: 0x%08X", (unsigned)r.base);
 
+    /* the boat's WatchMon (2026-12): standard IDs 0x00A..0x011, as recorded on CAN A */
+    {
+        static const struct { uint16_t id; uint8_t d[8]; } boat[] = {
+            { 0x00E, { 0x28, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } },
+            { 0x011, { 0x01, 0x01, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00 } },
+            { 0x010, { 0x70, 0x04, 0x96, 0x00, 0xF0, 0x03, 0xA0, 0x0F } },
+            { 0x00B, { 0xE9, 0x0C, 0xEE, 0x0C, 0xEC, 0x0C, 0x02, 0x01 } },
+            { 0x00F, { 0x2D, 0x1E, 0x10, 0x27, 0x73, 0x08, 0xF0, 0x0A } },
+            { 0x00C, { 0x2A, 0x2B, 0x2A, 0x19, 0x01, 0x00, 0x00, 0x00 } },
+            { 0x00D, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } },
+            { 0x00A, { 0x06, 0x0E, 0x04, 0x0E, 0x81, 0xC0, 0xA2, 0x1D } },
+        };
+        batrium_init(&r, 0);
+        for (uint32_t t = 0; t <= 1000; t += 100)
+            for (size_t k = 0; k < sizeof(boat) / sizeof(boat[0]); k++) {
+                if (k >= 4 && t % 1000 != 0) break;                 /* the slow ones once a second */
+                can_frame_t f = fr(boat[k].id, boat[k].d); f.ext = false;
+                batrium_on_frame(&r, &f, t);
+            }
+        CHECK(r.proto == BAT_PROTO_NATIVE2 && r.base == 10 && r.base_fmt == BAT_FMT_STD, "boat: base 0x%08X fmt %u",
+              (unsigned)r.base, r.base_fmt);
+        CHECK(r.cell_min_mv == 3305 && r.cell_max_mv == 3310 && r.cell_avg_mv == 3308, "boat: cells");
+        CHECK(r.temp_min == 2 && r.temp_max == 3, "boat: temps %d %d", r.temp_min, r.temp_max);
+        CHECK(NEAR(r.voltage, 106.4f) && NEAR(r.current, 0.0f), "boat: shunt %g V", (double)r.voltage);
+        CHECK(NEAR(r.soc, 77.25f) && NEAR(r.soh, 100.0f) && NEAR(r.remaining_ah, 21.63f) && NEAR(r.nominal_ah, 28.0f), "boat: state");
+        CHECK(r.flags[BAT_FLAG_CRITICAL] == 1 && r.flags[BAT_FLAG_CHARGE] == 1, "boat: flags");
+        uint32_t n = r.frames;
+        can_frame_t x = fr(0x00B, boat[3].d);                       /* extended 0x0000000B: not the WatchMon */
+        CHECK(!batrium_on_frame(&r, &x, 2000) && r.frames == n, "boat: extended frame at the standard base taken");
+    }
+
     printf("decoding\n");
     feed_all(&b, BASE, 100);
     CHECK(b.have == 0xFF, "have 0x%02X", b.have);
@@ -219,7 +298,6 @@ int main(void)
     can_frame_t past = fr(0x00AB0008u, z);
     CHECK(!batrium_on_frame(&b, &past, 11), "base+8 taken");
 
-    test_v14();
     test_charger();
 
     printf("\n%d checks, %d failed\n", g_checks, g_fails);

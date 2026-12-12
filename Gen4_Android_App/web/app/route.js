@@ -215,9 +215,24 @@ function routeChoices() {
             : '<span class="ok">✓ fits, as far as known</span>';
         return `<button class="ropt${k === routeSel ? ' on' : ''}" data-pin="pick" data-i="${k}"${routes.length < 2 ? ' disabled' : ''}>` +
             `<i></i><span><b>${esc(name)}</b> ${fmtKm(x.route.meters)}${k ? ` (+${fmtKm(x.route.meters - base)})` : ''} · ${routeTime(x.route.meters)}` +
+            `${routeEnergy(x.route.meters, routeMps()) ? ` · \u2248 ${Math.round(routeEnergy(x.route.meters, routeMps()).pct)} % battery` : ''}` +
             `<small>${state}</small></span></button>`;
     };
-    return `<div class="routes">${routes.map(line).join('')}</div><p class="note">at ${speedText()}</p>`;
+    return `<div class="routes">${routes.map(line).join('')}</div><p class="note">at ${speedText()}</p>` + routeBattery(chosen());
+}
+
+/* the chosen route's battery use: the logged energy per distance (at this speed when there is
+ * enough of it), against the battery's capacity; and what is left on arrival */
+function routeBattery(c) {
+    const e = c && routeEnergy(c.route.meters, routeMps());
+    if (!e) return '<p class="note">Battery use: not known yet (needs a few km logged with the battery and GPS).</p>';
+    const b = linkState === 'up' && link && link.bms, soc = b && b.present && (b.have & 0x20) ? b.soc : null;
+    const left = soc === null ? null : soc - e.pct;
+    const per = cfg.spd === 'kn' ? 1.852 : 1;
+    return `<p class="battuse">Battery: <b>\u2248 ${Math.round(e.pct)} %</b> (${(e.wh / 1000).toFixed(1)} kWh)` +
+        (left === null ? '' : `, arriving with <b class="${left < 20 ? 'warn' : ''}">\u2248 ${Math.max(0, Math.round(left))} %</b>`) +
+        `<small>${(e.whkm * per).toFixed(0)} ${unitText('E')}, from ${e.km.toFixed(0)} km logged ${e.band ? 'at this speed' : 'at all speeds'}; ` +
+        'wind, current and stops change it</small></p>' + (left !== null && left < 20 ? '<p class="warn">\u26A0 Less than 20 % left on arrival</p>' : '');
 }
 
 /* what the chosen route passes */

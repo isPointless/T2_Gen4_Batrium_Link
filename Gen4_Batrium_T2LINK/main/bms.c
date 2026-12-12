@@ -19,6 +19,7 @@
 #include "app.h"
 #include "spican.h"
 #include "remote.h"
+#include "wifi_link.h"
 
 static const char *TAG = "bms";
 
@@ -69,6 +70,9 @@ static void ctl_cfg(chgctl_cfg_t *c)
     c->spoof_v = g_cfg.chg_spoof_v_dv * 0.1f;
     c->spoof_a = g_cfg.chg_spoof_a_da * 0.1f;
     c->on_values = g_cfg.chg_on_values;
+    c->spoof_n = g_cfg.chg_spoof_n;
+    c->spoof_pause_ms = g_cfg.chg_spoof_pause_s * 1000u;
+    c->spoof_tries = g_cfg.chg_spoof_tries;
 }
 
 void bms_on_bus_b_frame(const can_frame_t *f)               /* CAN task */
@@ -135,6 +139,73 @@ static bool ctl_tick(uint32_t t)
     return changed;
 }
 uint32_t bms_bus_frames(void) { return s_frames; }
+
+/* ---------------------------------------------------------- ID table (bms ids) */
+
+static bms_id_t     s_ids[BMS_IDS_MAX];
+static uint8_t      s_ids_n;
+static uint32_t     s_ids_lost;                 /* frames of IDs past the table */
+static portMUX_TYPE s_ids_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void ids_note(const can_frame_t *f, uint32_t t)         /* BMS task */
+{
+    portENTER_CRITICAL(&s_ids_mux);
+    int i = 0;
+    while (i < s_ids_n && !(s_ids[i].id == f->id && s_ids[i].ext == f->ext)) i++;
+    if (i == s_ids_n) {
+        if (s_ids_n == BMS_IDS_MAX) { s_ids_lost++; portEXIT_CRITICAL(&s_ids_mux); return; }
+        memset(&s_ids[i], 0, sizeof(s_ids[i]));
+        s_ids[i].id = f->id;
+        s_ids[i].ext = f->ext;
+        s_ids[i].t_first_ms = t;
+        s_ids_n++;
+    }
+    bms_id_t *e = &s_ids[i];
+    e->rtr = f->rtr;
+    e->dlc = f->dlc;
+    memcpy(e->data, f->data, 8);
+    e->t_last_ms = t;
+    e->count++;
+    portEXIT_CRITICAL(&s_ids_mux);
+}
+
+size_t bms_ids(bms_id_t *out, size_t max, uint32_t *lost)
+{
+    portENTER_CRITICAL(&s_ids_mux);
+    size_t n = s_ids_n < max ? s_ids_n : max;
+    memcpy(out, s_ids, n * sizeof(*out));
+    if (lost) *lost = s_ids_lost;
+    portEXIT_CRITICAL(&s_ids_mux);
+    return n;
+}
+
+bool bms_can_battery(void)
+{
+    if (!s_lock) return false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool can = s_bat.proto == BAT_PROTO_NATIVE2 && s_bat.frames && now_ms() - s_bat.t_can_ms < BAT_CAN_FRESH_MS;
+    xSemaphoreGive(s_lock);
+    return can;
+}
+
+bool bms_on_udp(const uint8_t *p, size_t n)
+{
+    if (!s_lock) return false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    uint32_t before = s_bat.frames;
+    bool ok = batrium_on_udp(&s_bat, p, n, now_ms());
+    xSemaphoreGive(s_lock);
+    if (ok && before == 0) ESP_LOGI(TAG, "Batrium found: WiFi UDP (system %u)", s_bat.udp_system);
+    return ok;
+}
+
+void bms_ids_reset(void)
+{
+    portENTER_CRITICAL(&s_ids_mux);
+    s_ids_n = 0;
+    s_ids_lost = 0;
+    portEXIT_CRITICAL(&s_ids_mux);
+}
 
 /* ---------------------------------------------------------- 12 V charger (Victron) */
 
@@ -218,13 +289,8 @@ void bms_fill_msg(gp_msg_t *m)
     m->u.bms.serial = b.serial;
     m->u.bms.proto = b.proto;
     m->u.bms.have2 = b.have2;
-    m->u.bms.shunt_temp = (int8_t)b.shunt_temp;
-    m->u.bms.ambient_temp = (int8_t)b.ambient_temp;
-    m->u.bms.min_to_full = b.min_to_full;
-    m->u.bms.min_to_empty = b.min_to_empty;
-    memcpy(m->u.bms.crit_mon, b.crit_mon, 2);
-    memcpy(m->u.bms.warn, b.warn, 3);
-    m->u.bms.supply_v = b.supply_v;
+    /* the rest of that block (shunt and ambient temperature, times, monitor flags, supply) was
+     * WatchMon CAN v1.4: 0 */
 
     tc_charger_t c;
     uint32_t t = now_ms();
@@ -251,11 +317,17 @@ void bms_fill_msg(gp_msg_t *m)
     bms_chgctl(&k);
     m->u.bms.ctl_flags = (bms_charger_on_b() ? GP_CTL_BUS_B : 0) | (k.allowed ? GP_CTL_ALLOWED : 0) | (k.on ? GP_CTL_ON : 0) |
                          (k.low ? GP_CTL_LOW : 0) | (k.spoofing ? GP_CTL_SPOOF : 0) | (k.from_batrium ? GP_CTL_BATRIUM : 0) |
-                         (k.testing ? GP_CTL_TEST : 0);
+                         (k.testing ? GP_CTL_TEST : 0) | (k.pausing ? GP_CTL_PAUSE : 0);
     m->u.bms.ctl_why = k.why;
     m->u.bms.ctl_charge_flags = k.charge_flags;
     m->u.bms.ctl_v = k.cmd_v;
     m->u.bms.ctl_a = k.cmd_a;
+    m->u.bms.ctl_bursts = k.bursts;
+    wifi_link_state_t w;
+    wifi_link_state(&w);
+    m->u.bms.wifi_flags = (w.wanted ? GP_WIFI_WANTED : 0) | (w.running ? GP_WIFI_ON : 0) | (w.connected ? GP_WIFI_CONNECTED : 0);
+    m->u.bms.wifi_rssi = w.connected ? w.rssi : 0;
+    m->u.bms.wifi_slot = w.connected ? w.slot : 0;
 }
 
 static void bms_task(void *arg)
@@ -268,6 +340,7 @@ static void bms_task(void *arg)
         if (s_ok && spican_receive(&f, 50) == CAN_IF_OK) {
             s_t_any = now_ms();
             s_frames++;
+            ids_note(&f, s_t_any);
             xSemaphoreTake(s_lock, portMAX_DELAY);
             bool chg = tc_on_frame(&s_chg, &f, s_t_any);
             bool bat = !chg && batrium_on_frame(&s_bat, &f, s_t_any);
@@ -295,8 +368,9 @@ static void bms_task(void *arg)
         tc_charger_t c;
         bool chg_present = bms_charger(&c);
         bool present = bat_present || chg_present;     /* something to report */
-        /* to clients: at most 4 per second when something changed, and every 2 s anyway */
-        if ((dirty && t - t_push >= 250) || t - t_last_push >= 2000 || present != was_present) {
+        /* to clients: at most 2 per second when something changed, and every 2 s anyway (the
+         * thrusters' values go first on the radio; the battery changes slowly) */
+        if ((dirty && t - t_push >= 500) || t - t_last_push >= 2000 || present != was_present) {
             static gp_msg_t m;
             bms_fill_msg(&m);
             remote_push(GP_SUB_BMS, &m);

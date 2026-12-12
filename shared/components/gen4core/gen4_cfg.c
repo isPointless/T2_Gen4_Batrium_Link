@@ -28,6 +28,10 @@ void gen4_cfg_defaults(gen4_cfg_t *c)
     c->sleep_conn = false;
     c->chg_spoof_a_da = 10;
     c->chg_on_values = 0x05;          /* values 0 and 2 */
+    c->chg_spoof_n = 3;
+    c->chg_spoof_pause_s = 60;
+    c->chg_spoof_tries = 5;
+    c->wifi_on = true;
     c->probe_ms = GEN4_PROBE_DEFAULT;
     c->ident_tries = GEN4_IDENT_TRIES_DEFAULT;
     c->max_fails = MONITOR_MAX_FAILS_DEFAULT;
@@ -80,6 +84,8 @@ size_t gen4_cfg_to_text(const gen4_cfg_t *c, char *buf, size_t cap)
     }
     PUT("chgctl %u %u %u %u %u %u %u %u %u\n", c->chg_bus, c->chg_v_dv, c->chg_a_da, c->chg_low_a_da, c->chg_low_mv,
         c->chg_spoof ? 1u : 0u, c->chg_spoof_v_dv, c->chg_spoof_a_da, c->chg_on_values);
+    PUT("spoofburst %u %u %u\n", c->chg_spoof_n, c->chg_spoof_pause_s, c->chg_spoof_tries);
+    PUT("wifi %d\n", c->wifi_on ? 1 : 0);
     PUT("blepin %06ld\n", (long)c->ble_passkey);
     if (c->ble_lock) PUT("blelock 1\n");
     PUT("probe %lu\n", (unsigned long)c->probe_ms);
@@ -173,6 +179,14 @@ static bool parse_line(gen4_cfg_t *c, char *line)
         c->ble_passkey = (int32_t)v;
         return true;
     }
+    if (strcmp(tok[0], "spoofburst") == 0 && nt == 4) {
+        uint32_t v[3];
+        for (int i = 0; i < 3; i++) if (!parse_u(tok[i + 1], &v[i])) return false;
+        if (v[0] < 1 || v[0] > 5 || v[1] < 10 || v[1] > 3600 || v[2] < 1 || v[2] > 20) return false;
+        c->chg_spoof_n = (uint8_t)v[0]; c->chg_spoof_pause_s = (uint16_t)v[1]; c->chg_spoof_tries = (uint8_t)v[2];
+        return true;
+    }
+    if (strcmp(tok[0], "wifi") == 0 && nt == 2 && parse_u(tok[1], &a) && a <= 1) { c->wifi_on = a != 0; return true; }
     if (strcmp(tok[0], "blelock") == 0 && nt == 2 && parse_u(tok[1], &a) && a <= 1) {
         c->ble_lock = a != 0; return true;
     }

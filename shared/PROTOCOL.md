@@ -38,6 +38,9 @@ Both codecs are tested against the same golden vectors ([`clients/js/test/vector
   its connection handle for the next connection, which may not be paired). A connection that isn't paired within 60 s is closed, and when all 3
   connections are taken, the oldest unpaired one is closed to make room.
 - **MTU:** the device prefers 247. Fragments make any MTU work, including the default 23.
+- **Connection interval (since 1.5.0):** at a client's first request the device asks for
+  45–60 ms (the radio is shared with WiFi; values come at most 5 times a second), during a
+  firmware update for 7.5–15 ms. BMS events come at most twice a second.
 
 ## Fragments
 
@@ -123,7 +126,7 @@ Send one request at a time, and wait for its `RESULT` (5 s is a safe timeout).
 | `0x08` | EMCY | u8 node, u8 kind (0 set, 1 cleared, 2 all cleared), u16 fault id, u16 CANopen error code, u8 error register, 3 × u8 data |
 | `0x09` | EVENT | u8 kind, u8 node |
 | `0x0A` | RESULT | u8 request id, u8 status, str text (may be empty) |
-| `0x0B` | BMS | u8 flags (bit 0: present, bit 1: base address detected), u8 have (bits: 0 version, 1 cells, 2 temps, 3 bypass, 4 shunt, 5 state, 6 targets, 7 control flags), u32 base address, u32 ms since the last frame (0xFFFFFFFF: never), f32 voltage V, f32 current A (+ = charge), f32 power W (V × A), f32 SoC %, f32 SoH %, f32 remaining Ah, f32 capacity Ah, u16 cell min / max / avg mV, u8 min cell #, u8 max cell #, i8 temp min / max / avg °C, u8 min temp #, u8 max temp #, u8 cells in bypass, 6 × u8 control flags (critical, charge, discharge, heat, cool, balance; see the WatchMon document), u16 hardware version, u16 firmware version, u32 serial; then, added later as one 17-byte block (absent = all 0): u8 protocol (0 unknown, 1 WatchMon CAN v1.4, 2 Native 2.0), u8 have2 (values that exist in that protocol: 0 avg cell, 1 avg temp, 2 SoH, 3 shunt temp, 4 time to full / empty, 5 warning flags, 6 supervisor, 7 capacity), i8 shunt temp °C, i8 ambient temp °C, u16 minutes to full, u16 minutes to empty, 2 × u8 critical monitor flags, 3 × u8 warning (relay flags, monitor flags 1, 2), f32 WatchMon supply V (see the v1.4 document for the flag bits); then, added in version 1.2 as a second 23-byte block (absent = all 0): u8 charger flags (bit 0: the charger's status 0x18FF50E5 heard recently, bit 1: the BMS's command 0x1806E5F4 heard recently), u32 ms since the charger's last status (0xFFFFFFFF: never), f32 charger output V, f32 output A (+ = into the battery), u8 charger status (bit 0 hardware failure, 1 over temperature, 2 input voltage wrong, 3 battery not connected, 4 no command from the BMS), f32 max V allowed by the BMS, f32 max A, u8 BMS command (0 charge, 1 stop) |
+| `0x0B` | BMS | u8 flags (bit 0: present, bit 1: base address detected), u8 have (bits: 0 version, 1 cells, 2 temps, 3 bypass, 4 shunt, 5 state, 6 targets, 7 control flags), u32 base address, u32 ms since the last frame (0xFFFFFFFF: never), f32 voltage V, f32 current A (+ = charge), f32 power W (V × A), f32 SoC %, f32 SoH %, f32 remaining Ah, f32 capacity Ah, u16 cell min / max / avg mV, u8 min cell #, u8 max cell #, i8 temp min / max / avg °C, u8 min temp #, u8 max temp #, u8 cells in bypass, 6 × u8 control flags (critical, charge, discharge, heat, cool, balance; see the WatchMon document), u16 hardware version, u16 firmware version, u32 serial; then, added later as one 17-byte block (absent = all 0): u8 protocol (0 unknown, 1 WatchMon CAN v1.4, 2 Native 2.0, 3 WiFi), u8 have2 (values that exist in that protocol: 0 avg cell, 1 avg temp, 2 SoH, 3 shunt temp, 4 time to full / empty, 5 warning flags, 6 supervisor, 7 capacity), i8 shunt temp °C, i8 ambient temp °C, u16 minutes to full, u16 minutes to empty, 2 × u8 critical monitor flags, 3 × u8 warning (relay flags, monitor flags 1, 2), f32 WatchMon supply V (see the v1.4 document for the flag bits); then, added in version 1.2 as a second 23-byte block (absent = all 0): u8 charger flags (bit 0: the charger's status 0x18FF50E5 heard recently, bit 1: the BMS's command 0x1806E5F4 heard recently), u32 ms since the charger's last status (0xFFFFFFFF: never), f32 charger output V, f32 output A (+ = into the battery), u8 charger status (bit 0 hardware failure, 1 over temperature, 2 input voltage wrong, 3 battery not connected, 4 no command from the BMS), f32 max V allowed by the BMS, f32 max A, u8 BMS command (0 charge, 1 stop) |
 
 **NODE fields:**
 - **flags:** `0x01` heard, `0x02` alive (heard within `alive` ms), `0x04` configured,
@@ -181,7 +184,7 @@ Send one request at a time, and wait for its `RESULT` (5 s is a safe timeout).
 | EMCY | a fault was set / cleared on the bus (any node) | `0x02` |
 | NODE | a node was heard for the first time, identified, or went online / offline | `0x04` |
 | EVENT | see above; kind 6 (since 1.3.6): a new display layout was stored | `0x04` |
-| BMS | battery state: at most 4 per second when it changes, and every 2 s | `0x08` |
+| BMS | battery state: at most 2 per second when it changes (4 before 1.5.0), and every 2 s | `0x08` |
 
 All classes are on after connecting. A display that only shows values can send
 `SUBSCRIBE 0x01`.
@@ -232,11 +235,15 @@ The same settings as the console, with the same ranges. Each is saved at once.
 | 27 | chga | 0 | 0, 1–3000 | charge current, 0.1 A; 0 = not set |
 | 28 | chglowa | 0 | 0, 1–3000 | low-current mode current, 0.1 A; 0 = off |
 | 29 | chglowmv | 0 | 0, 2000–5000 | low-current mode from this highest cell voltage on, mV; 0 = off |
-| 30 | spoof | 0 | 0–1 | 1 = a made-up charger status on CAN A until the charger charges (only while the Batrium's charge flags say on) |
+| 30 | spoof | 0 | 0–1 | 1 = made-up charger statuses on CAN A until the charger charges: charger on CAN B, while the Batrium's charge flags say on; charger on CAN A (Elcon set-up), in bursts (35–37) while the charger is heard at 0 A and the Batrium's command says charge |
 | 31 | spoofv | 0 | 0, 1–10000 | its voltage, 0.1 V; 0 = the shunt's voltage |
 | 32 | spoofa | 10 | 1–3000 | its current, 0.1 A |
 | 33 | chgon | 5 | 1–255 | the Batrium charge flag values meaning "charging on", bit n = value n (5: values 0 and 2) |
-| 34 | blelock | 0 | 0–1 | hardware settings locked (since 1.3.6): CAN bit rates, Batrium base address, charger settings 25–33, the spoof test (0x97), the sleep settings (9, 10, 15, 16, 18, 19), the PIN (20) and NAME (0x9A) give BUSY (6) "locked"; since 1.3.7 also older firmware (see "Firmware update"). A client can set 1; 0 only over USB (console, web flasher) |
+| 34 | blelock | 0 | 0–1 | hardware settings locked (since 1.3.6): CAN bit rates, Batrium base address, charger settings 25–33 and 35–37, WiFi (38, WIFI_SET), the spoof test (0x97), the sleep settings (9, 10, 15, 16, 18, 19), the PIN (20) and NAME (0x9A) give BUSY (6) "locked"; since 1.3.7 also older firmware (see "Firmware update"). A client can set 1; 0 only over USB (console, web flasher) |
+| 35 | spoofn | 3 | 1–5 | charger on CAN A: made-up statuses per burst, one a second (since 1.5.0) |
+| 36 | spoofpause | 60 | 10–3600 | … s between bursts while the charger still gives no current |
+| 37 | spooftries | 5 | 1–20 | … bursts while the charger stays; new tries once it charged, or when it comes back |
+| 38 | wifi | 1 | 0–1 | WiFi for the Batrium's data while the thrusters, the charger or a client is there (see "WiFi") |
 | 20 | blepin | 654321 | 0–999999 | BLE pairing passkey (6 digits; always required); the device restarts (status 9) and forgets all pairings |
 
 A client can only read and change the passkey once it is connected and paired. The clients
@@ -332,7 +339,40 @@ Appended after the 12 V charger block, 11 bytes; absent from older devices:
 | 4 | ctl_v | the commanded voltage, float32 |
 | 4 | ctl_a | the commanded current, float32 (0 while stopped) |
 
-0x40 in ctl_flags: a spoof test is running (request 0x97).
+0x40 in ctl_flags: a spoof test is running (request 0x97). 0x80 (since 1.5.0): pausing between
+spoof bursts.
+
+## BMS message: block 5, spoof bursts and WiFi (since 1.5.0)
+
+Appended after the charger control block, 4 bytes; absent from older devices:
+
+| Bytes | Field | Meaning |
+|---|---|---|
+| 1 | ctl_bursts | spoof bursts sent while this charger is there (charger on CAN A) |
+| 1 | wifi_flags | 0x01 WiFi wanted now, 0x02 its radio on, 0x04 joined a network |
+| 1 | wifi_rssi | dBm, int8; 0 when not joined |
+| 1 | wifi_slot | the network joined, 1–3; 0 none |
+
+The BMS message's protocol byte is 3 when the battery data comes over WiFi.
+
+## WiFi (since 1.5.0)
+
+The WatchMon broadcasts its telemetry over WiFi; the T2 link reads it while the Batrium's CAN
+port runs its Elcon charger profile. The T2 link only receives, only from the WatchMon, sends
+nothing to it, and never acts on the WiFi data (charger control takes CAN data only).
+
+| Code | Name | Payload | Answer |
+|---|---|---|---|
+| `0x9B` | WIFI_GET | – | WIFI |
+| `0x9C` | WIFI_SET | u8 slot (1–3), str SSID (1–32 bytes; empty deletes the slot), str password (empty: an open network, else 8–64 bytes) | – |
+| `0x0D` | WIFI (device message) | u8 flags (as wifi_flags), i8 RSSI dBm, u8 slot joined (0 none), 4 × u8 IP address, u32 packets received, u32 decoded, str status, u8 n (3), n × { str SSID (empty: slot unused), u8 flags (0x01 a password is saved) } | |
+
+- **Passwords never leave the device:** WIFI lists the names only.
+- **WIFI_SET** is refused (BUSY, "locked") while setting 34 (`blelock`) is 1, counts against the
+  flash budget, and is answered RANGE with a reason for a bad slot, name or password. A
+  longer SSID or password than allowed is refused, never cut. Every client then gets EVENT
+  config.
+- **Older devices** answer BAD_REQUEST (1).
 
 See settings 25–33 and `shared/components/batrium/include/chgctl.h`.
 

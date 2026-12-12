@@ -119,7 +119,8 @@ function wake() {
 }
 
 function tick() {
-    if ((tick.n = (tick.n || 0) + 1) % 7 === 0) { effTick(); if (screen !== 'map') navTick(); sleepCheck(); dimCheck(); limitTick(); renderSigns(); }
+    if ((tick.n = (tick.n || 0) + 1) % 70 === 0 && barsDirty) { barsDirty = false; saveCfg(); }   /* a new torque peak: kept */
+    if (tick.n % 7 === 0) { effTick(); if (screen !== 'map') navTick(); sleepCheck(); dimCheck(); limitTick(); renderSigns(); }
     if (asleep) return;
     const d = new Date();
     $('#clock').textContent = d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0');

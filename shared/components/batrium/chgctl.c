@@ -10,6 +10,9 @@ void chgctl_cfg_default(chgctl_cfg_t *cfg)
     memset(cfg, 0, sizeof(*cfg));
     cfg->spoof_a = 1.0f;
     cfg->on_values = 0x05;          /* values 0 and 2 */
+    cfg->spoof_n = 3;
+    cfg->spoof_pause_ms = 60000;
+    cfg->spoof_tries = 5;
 }
 
 void chgctl_init(chgctl_t *s)
@@ -26,24 +29,72 @@ void chgctl_test(chgctl_t *s, uint32_t now_ms, uint32_t seconds)
     s->t_spoof = 0;                             /* the first one at once */
 }
 
-/* the made-up status's voltage: set, else the shunt's, else the Batrium's TC command's, else v */
+/* Batrium data from CAN (Native 2.0). The WiFi data (BAT_PROTO_WIFI) only shows the
+ * battery: nothing here acts on it, so a device that fakes WatchMon broadcasts can't change
+ * what the charger or the Batrium is told. */
+static bool can_data(const batrium_t *bat)
+{
+    return bat->proto == BAT_PROTO_NATIVE2;
+}
+
+/* the made-up status's voltage: set, else the shunt's (CAN), else the Batrium's TC command's, else v */
 static float spoof_v(const chgctl_cfg_t *cfg, const batrium_t *bat, const tc_charger_t *chg, float v, uint32_t now_ms)
 {
     if (cfg->spoof_v > 0.0f) return cfg->spoof_v;
-    if (bat->have & BAT_HAVE_SHUNT) return bat->voltage;
+    if (can_data(bat) && (bat->have & BAT_HAVE_SHUNT)) return bat->voltage;
     if (tc_command_alive(chg, now_ms, CHGCTL_STALE_MS) && chg->max_v > 0.0f) return chg->max_v;
     return v;
 }
 
-/* the made-up charger status, every second */
-static void spoof_frame(chgctl_t *s, const chgctl_cfg_t *cfg, const batrium_t *bat, const tc_charger_t *chg, float v,
+/* the made-up charger status, every second; true when one went out */
+static bool spoof_frame(chgctl_t *s, const chgctl_cfg_t *cfg, const batrium_t *bat, const tc_charger_t *chg, float v,
                         uint32_t now_ms, chgctl_out_t *out)
 {
-    if (s->t_spoof && now_ms - s->t_spoof < CHGCTL_CMD_MS) return;
+    if (s->t_spoof && now_ms - s->t_spoof < CHGCTL_CMD_MS) return false;
     tc_encode_status(&out->a, spoof_v(cfg, bat, chg, v, now_ms), cfg->spoof_a, 0);
     out->send_a = true;
     s->t_spoof = now_ms ? now_ms : 1;
     s->sent_spoof++;
+    return true;
+}
+
+/* the charger on CAN A with the Batrium in its Elcon profile: bursts (see chgctl.h) */
+static void tick_on_a(chgctl_t *s, const chgctl_cfg_t *cfg, const batrium_t *bat, const tc_charger_t *chg,
+                      uint32_t now_ms, chgctl_out_t *out)
+{
+    bool bat_cmd = tc_command_alive(chg, now_ms, CHGCTL_STALE_MS);
+    bool cmd_charge = bat_cmd && chg->control == 0 && chg->max_a > 0.0f;
+    bool charger = tc_status_alive(chg, now_ms, CHGCTL_STALE_MS);
+    bool charging = tc_charging(chg, now_ms, CHGCTL_STALE_MS);
+    s->from_batrium = bat_cmd;
+    s->allowed = cmd_charge;
+    s->on = false;                              /* the T2 link doesn't command the charger here */
+    s->low = false;
+    s->why = CHGCTL_WHY_NONE;
+    s->charge_flags = 0;
+    s->cmd_v = bat_cmd ? chg->max_v : 0.0f;
+    s->cmd_a = cmd_charge ? chg->max_a : 0.0f;
+
+    if (!tc_status_alive(chg, now_ms, CHGCTL_CHG_GONE_MS) || charging) {   /* a new session / it worked */
+        s->bursts = 0;
+        s->burst_left = 0;
+        s->pausing = false;
+    }
+    bool want = cfg->spoof && charger && cmd_charge && !charging;
+    if (!want) s->burst_left = 0;
+    else if (!s->burst_left && s->bursts < cfg->spoof_tries &&
+             (!s->pausing || (int32_t)(now_ms - s->t_pause_until) >= 0)) {
+        s->pausing = false;
+        s->burst_left = cfg->spoof_n ? cfg->spoof_n : 1;
+        s->bursts++;
+        s->t_spoof = 0;                         /* the first one at once */
+    }
+    if (s->burst_left && spoof_frame(s, cfg, bat, chg, s->cmd_v, now_ms, out) && --s->burst_left == 0) {
+        s->pausing = true;
+        s->t_pause_until = now_ms + cfg->spoof_pause_ms;
+    }
+    s->spoofing = s->burst_left > 0;
+    if (s->testing && !out->send_a) spoof_frame(s, cfg, bat, chg, cfg->v, now_ms, out);
 }
 
 static bool flags_fresh(const batrium_t *bat, bool bat_alive)
@@ -71,15 +122,7 @@ void chgctl_tick(chgctl_t *s, const chgctl_cfg_t *cfg, const batrium_t *bat, boo
     memset(out, 0, sizeof(*out));
     if (s->testing && (int32_t)(s->test_until - now_ms) <= 0) s->testing = false;
     if (s->testing && tc_status_alive(chg, now_ms, CHGCTL_STALE_MS)) s->testing = false;   /* a charger: test over */
-    if (!cfg->on_b) {                           /* charger on CAN A: listen only (but a test) */
-        uint32_t until = s->test_until, t = s->t_spoof, n = s->sent_spoof;
-        bool testing = s->testing;
-        chgctl_init(s);
-        s->why = CHGCTL_WHY_NONE;
-        s->test_until = until; s->testing = testing; s->t_spoof = t; s->sent_spoof = n;
-        if (testing) spoof_frame(s, cfg, bat, chg, cfg->v, now_ms, out);
-        return;
-    }
+    if (!cfg->on_b) { tick_on_a(s, cfg, bat, chg, now_ms, out); return; }
 
     /* what the Batrium says */
     bool flags = flags_fresh(bat, bat_alive);
@@ -111,7 +154,7 @@ void chgctl_tick(chgctl_t *s, const chgctl_cfg_t *cfg, const batrium_t *bat, boo
     /* the command: voltage and current, low-current mode near the top */
     float v = bat_cmd ? chg->max_v : cfg->v, a = bat_cmd ? chg->max_a : cfg->a;
     if (!s->on) s->low = false;
-    else if (cfg->low_a > 0.0f && cfg->low_mv && (bat->have & BAT_HAVE_CELLS) && bat->cell_max_mv >= cfg->low_mv) s->low = true;
+    else if (cfg->low_a > 0.0f && cfg->low_mv && can_data(bat) && (bat->have & BAT_HAVE_CELLS) && bat->cell_max_mv >= cfg->low_mv) s->low = true;
     if (s->low && a > cfg->low_a) a = cfg->low_a;
     s->cmd_v = v;
     s->cmd_a = s->on ? a : 0.0f;

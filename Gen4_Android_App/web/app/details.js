@@ -108,7 +108,8 @@ function renderBattery() {
     T('tmin', has(0x04), () => `${b.tempMin} #${b.tempMinNo}`);
     T('tmax', has(0x04), () => `${b.tempMax} #${b.tempMaxNo}`);
     T('tavg', has2(0x02), () => String(b.tempAvg));
-    setB(batTiles.age, b && b.ageMs !== 0xFFFFFFFF ? (b.ageMs / 1000).toFixed(1) : '--', !!b);
+    /* the age the T2 link reported, plus the time since its message came: it counts up between messages */
+    setB(batTiles.age, b && b.ageMs !== 0xFFFFFFFF ? ((b.ageMs + Date.now() - bmsRxT) / 1000).toFixed(1) : '--', !!b);
 
     let html;
     if (!b || !b.present) html = '<div class="none">no data</div>';
@@ -123,8 +124,7 @@ function renderBattery() {
             ['Balancing', (b.ctrl[5] & 0x01 ? 'cells in bypass' : 'no') + (b.ctrl[5] & 0x02 ? ', temp. relief' : '')],
             /* as received, for working out what the Batrium means (critical, charge, discharge, heat, cool, balancing) */
             ['Raw', b.ctrl.slice(0, 6).join('  \u00B7  ')],
-            ['Charge byte', `${b.ctrl[1]}: ${chargeOnByT2(b) ? 'charging on' : 'off'} for the T2 link\u2019s charger control`],
-        ].concat(has2(0x10) ? [['Full in', b.minToFull + ' min'], ['Empty in', b.minToEmpty + ' min']] : []));
+        ].concat(b.proto === 2 ? [['Charge byte', `${b.ctrl[1]}: ${chargeOnByT2(b) ? 'charging on' : 'off'} for the T2 link\u2019s charger control`]] : []));
     }
     lastFlagsHtml = setHtml($('#bat-flags'), html, lastFlagsHtml);
 
@@ -138,27 +138,38 @@ function renderBattery() {
         ['12 V output', `${Number.isFinite(b.vicV) ? b.vicV.toFixed(2) : '--'} V  ${Number.isFinite(b.vicA) ? b.vicA.toFixed(1) : '--'} A` +
             (b.vicTemp !== 127 ? `  ${b.vicTemp} \u00B0C` : '')]] : []));
     if (b && (b.ctlFlags & CTL.BUS_B)) html += kv(chargerControlRows(b));
-    else if (b && (b.ctlFlags & CTL.TEST)) html += kv([['Spoof test', 'sending the made-up charger status (Advanced \u2192 Charger control)', 'warn']]);
+    else if (b && (b.ctlFlags & CTL.TEST)) html += kv([['Spoof test', 'sending the made-up charger status (Advanced \u2192 Chargers)', 'warn']]);
+    else if (b && (b.chgFlags & CHG_FLAG.STATUS) && linkState === 'up' && link.settings.spoof === 1) html += kv(relayHelpRows(b));
     lastChgHtml = setHtml($('#bat-chg'), html, lastChgHtml);
 
     const ver = (v) => `${v >> 8}.${String(v & 0xFF).padStart(2, '0')}`;
     if (!b || !b.present) html = '<div class="none">not found on the battery CAN bus</div>';
-    else if (b.proto === 2) html = kv([['Protocol', 'Native 2.0'],
+    else if (b.proto === 3) {
+        const w = link.wifi, net = w && w.nets && b.wifiSlot ? w.nets[b.wifiSlot - 1] : null;
+        html = kv([['Source', 'WiFi: the WatchMon\u2019s broadcasts'],
+            ['Network', `${net ? net.ssid : b.wifiSlot ? 'network ' + b.wifiSlot : '--'}${b.wifiFlags & 4 ? `, ${b.wifiRssi} dBm` : ''}`],
+            ['Hardware', String(b.hwVersion)], ['Firmware', String(b.fwVersion)]]);
+    } else if (b.proto === 2) html = kv([['Protocol', 'Native 2.0'],
         ['Base', '0x' + (b.base >>> 0).toString(16).toUpperCase().padStart(8, '0') + (b.flags & 2 ? ' (found)' : '')],
         ['Hardware', ver(b.hwVersion)], ['Firmware', ver(b.fwVersion)], ['Serial', String(b.serial)]]);
-    else html = kv([['Protocol', 'WatchMon CAN v1.4']].concat(has2(0x08) ? [['Shunt', b.shuntTemp + ' °C']] : [],
-        has2(0x40) ? [['Supply', b.supplyV.toFixed(2) + ' V'], ['Ambient', b.ambientTemp + ' °C']] : []));
+    else html = kv([['Protocol', BMS_PROTO[b.proto] || 'unknown']]);
     lastDevHtml = setHtml($('#bat-dev'), html, lastDevHtml);
 }
 
-/* charger control (the charger on CAN B, commanded by the T2 link): block 4 of the BMS message */
-const CTL = { BUS_B: 0x01, ALLOWED: 0x02, ON: 0x04, LOW: 0x08, SPOOF: 0x10, BATRIUM: 0x20, TEST: 0x40 };
+/* charger control: block 4 of the BMS message (CTL from gen4link.js) */
 const CTL_WHY = ['', 'no charge flags or command from the Batrium', 'the Batrium\u2019s charge flags say off',
     'no charge voltage / current set', 'the Batrium\u2019s command says stop'];
 /* the T2 link's rule for the charge flags byte (setting chgon, bit n = value n) */
 function chargeOnByT2(b) {
     const on = linkState === 'up' && link.settings && link.settings.chgon !== undefined ? link.settings.chgon : 5;
     return b.ctrl[1] < 8 && ((on >> b.ctrl[1]) & 1) === 1;
+}
+/* the charger on CAN A (the Batrium commands it): the T2 link's help for its charge relay */
+function relayHelpRows(b) {
+    const f = b.ctlFlags, tries = (link.settings && link.settings.spooftries) || 0;
+    return [['Relay spoof', f & CTL.SPOOF ? `sending (try ${b.ctlBursts} of ${tries})` : f & CTL.PAUSE ? `waiting (try ${b.ctlBursts} of ${tries} done)`
+        : b.chgA > 0.2 ? 'not needed: charging' : b.ctlBursts >= tries && tries ? `gave up after ${tries} tries` : 'ready',
+    f & (CTL.SPOOF | CTL.PAUSE) ? 'warn' : '']];
 }
 function chargerControlRows(b) {
     const f = b.ctlFlags;

@@ -43,6 +43,23 @@ void bms_chgctl(chgctl_t *out);             /* copy of the control state */
 uint8_t bms_charger_test(uint32_t seconds, char *why, size_t why_len);
 /* Frames received on the battery bus since start (any). */
 uint32_t bms_bus_frames(void);
+/* Every distinct ID heard on the battery bus (the first BMS_IDS_MAX), with its last frame:
+ * to see what a WatchMon profile or another device sends. */
+#include <stddef.h>
+#define BMS_IDS_MAX 48
+typedef struct {
+    uint32_t id;
+    bool     ext, rtr;
+    uint8_t  dlc;
+    uint8_t  data[8];
+    uint32_t count, t_first_ms, t_last_ms;
+} bms_id_t;
+size_t bms_ids(bms_id_t *out, size_t max, uint32_t *lost);   /* lost: frames of IDs past the table */
+void bms_ids_reset(void);
+/* Native 2.0 battery data on CAN A, fresh: WiFi isn't needed for the battery then. */
+bool bms_can_battery(void);
+/* A UDP packet from the WiFi link (WiFi task): fed to the Batrium decoder. True: decoded. */
+bool bms_on_udp(const uint8_t *p, size_t n);
 /* The state as a protocol message. */
 void bms_fill_msg(gp_msg_t *m);
 /* Put the CAN A controller to sleep (before deep sleep); wake: bus activity wakes the

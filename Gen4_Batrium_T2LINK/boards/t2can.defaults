@@ -2,3 +2,15 @@
 CONFIG_GEN4_BOARD_T2CAN=y
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+# 8 MB octal PSRAM (N16R8, GPIO 33-37, free on this board): WiFi next to BLE needs more
+# RAM than the internal SRAM has left. WiFi / lwIP buffers and allocations over 4 KB go to
+# PSRAM; a board without it still starts (without WiFi room).
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+# big static buffers (the bus state, the layout) in PSRAM: EXT_RAM_BSS_ATTR
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y

@@ -210,10 +210,15 @@ The app adds nodes 2 and 3 the first time it connects. On the console: `node add
 ### Battery bus
 
 - **Batrium Native 2.0:** eight frames at a base address + 0 … + 7.
+  - Standard (11-bit) or extended IDs: the boat's WatchMon (base 10) sends standard IDs
+    0x00A … 0x011. Both are taken; detection keeps them apart.
   - The base address is found by itself (`bmsbase 0`): +1, +4 and +7 come every
     100 ms, and the address whose +8 is *not* on the bus is the one.
-  - Or set it with `bmsbase <address>`.
-- **Batrium WatchMon CAN v1.4:** fixed identifiers 0x00111100 … 0x00140400.
+  - Or set it with `bmsbase <address>` (then either ID format).
+  - Set the WatchMon's CAN scaling to 1 for Native 2.0 (with 10, left from the Elcon profile,
+    the capacity reads ten times too small).
+- **Batrium WatchMon CAN v1.4** (fixed identifiers 0x0011xx00 / 0x0014xx00): decoded up to
+  1.3.8, no longer (the boat's WatchMon speaks Native 2.0 or its Elcon profile).
 - **TC charger (protocol 1000):**
   - 0x18FF50E5 from the charger: output voltage and current, status bits (hardware
     failure, over temperature, input voltage, battery not connected, no command from the
@@ -221,15 +226,59 @@ The app adds nodes 2 and 3 the first time it connects. On the console: `node add
   - 0x1806E5F4 from the BMS: maximum voltage and current, charge / stop;
   - both every second.
 - **Console:** `bms` shows everything. Once a second it prints `B,...` (battery) and
-  `T,...` (charger) lines.
+  `T,...` (charger) lines. `bms ids [reset]` lists every ID heard on CAN A (format, length,
+  count, interval, last data): what a WatchMon profile or another device sends.
+- **The WatchMon's CAN port runs one profile:** Native 2.0 gives the battery data but no
+  charger messages; the Elcon (TC) profile (250 kbit/s, scaling 10) commands the charger, and
+  then the battery data comes over WiFi (below). It ignores remote requests: in the Elcon
+  profile it sends only its charger command (0x1806E5F4, every 2.2 s; stop = 0 A, control 1).
 
-### Charger control (charger on CAN B)
+### WiFi: the Batrium's data (since 1.5.0)
+
+The WatchMon broadcasts its telemetry over WiFi (UDP port 18542). The T2 link reads it when
+CAN A carries the Elcon profile:
+
+- **Networks:** up to three (the boat's router, the WatchMon's own network), the strongest in
+  range is joined. App: Basic → WiFi; console `wifi add <1-3> <ssid> [password]`, `wifi del`.
+  The passwords stay on the T2 link: nothing sends them back.
+- **When:** setting `wifi` on, and thruster traffic, the TC charger or an app connected (and a
+  minute after). Not on a charger check that hears nothing. Off before deep sleep.
+- **What:** only what Native 2.0 has: SoC, pack V and A, cells min / max / avg, temperatures,
+  cells in bypass, Ah, the charge / discharge / heat / cool states (messages 0x5732, 0x3E33,
+  0x3F34 of WatchMon firmware 3588; see `batrium.h`). `wifi pkts` lists every type heard,
+  `wifi pkt <type>` shows one in hex.
+- **Locked down:** a WiFi client that only receives. One UDP socket, never sent from; packets
+  only from its own subnet, and once a WatchMon packet decoded, only from that device. No TCP,
+  no ping replies, no DNS or time requests, no IPv6: it sends nothing but what joining a network
+  takes. It can't change anything on the WatchMon (it never sends to it), and the WiFi data
+  never drives the charger control (that takes CAN data only). Changing the networks over
+  Bluetooth is locked with the hardware settings.
+- **Radio:** BLE and WiFi share one radio. The T2 link asks the tablet for a 45-60 ms
+  connection interval (values come 5 times a second), and WiFi listens in between; the
+  battery data goes to the app at most twice a second.
+
+### The charger's relay: the Elcon set-up (charger on CAN A, the usual one)
 
 For a Batrium whose charge contactor hangs on its expansion relay "remote charger
 running": that relay only closes once a charger reports a current, and the charger can't
-deliver one while the contactor is open. With the TC charger moved to CAN B (the thrusters'
-bus, 250 kbit/s) and the Batrium in Native 2.0 on CAN A, the T2 link sits between them
-(`chgbus 1`; app: Advanced → Charger control):
+deliver one while the contactor is open. With the Batrium in its Elcon profile and the
+charger on CAN A (`chgbus 0`), the Batrium commands the charger itself (live: its voltage,
+current, charge / stop) and the T2 link only breaks that circle (`spoof 1`; app: Advanced →
+Chargers, Auto):
+
+- **When:** the charger is heard (shore power), gives no current yet, and the Batrium's
+  command says charge (control 0, current above 0).
+- **What:** a burst of `spoofn` made-up charger statuses (1-5, one a second; voltage: the
+  Batrium's command's, or `spoofv`; current `spoofa`), then `spoofpause` s, and again while it
+  still gives no current: at most `spooftries` bursts. New tries once it charged, or when the
+  charger comes back. Nothing else is sent; the charger isn't commanded.
+- **Wake-ups:** the charger check (`chgcheck`) finds the charger while asleep; then the T2 link
+  stays awake while it talks.
+
+### Charger control (charger on CAN B)
+
+With the TC charger moved to CAN B (the thrusters' bus, 250 kbit/s) and the Batrium in
+Native 2.0 on CAN A, the T2 link sits between them (`chgbus 1`; app: Advanced → Chargers):
 
 - **When to charge:** while the Batrium's charge control flags byte (Native 2.0 +7, byte 1)
   has one of the values in `chgon` (default values 0 and 2, as the boat's WatchMon shows
@@ -248,14 +297,12 @@ bus, 250 kbit/s) and the Batrium in Native 2.0 on CAN A, the T2 link sits betwee
 - **Sleep:** the charger's messages on CAN B wake the T2 link, so there are no charger-check
   wake-ups (`chgcheck` is not used), and it stays awake while the charger talks.
 - **Console:** `bms` shows the control state; a `C,...` line on every change.
-- With the charger on CAN A (`chgbus 0`, the default) the T2 link only listens, as before.
 - **Spoof test** (app: Advanced → Charger control → Test 30 s; console `chgtest [s]`): with no
   charger connected, the made-up status goes to the Batrium for 30 s (at most 60): does it
   close its relay? It only does when charging is allowed, so the T2 link doesn't check that.
-  Works with the charger on either bus, and for the **fallback set-up**: the Batrium kept in its
-  Elcon (TC) profile at 250 kbit/s on CAN A, spoofed to close the contactor (then there is no
-  Native 2.0 battery data; the WatchMon's WiFi protocol would be the way to more, later). The
-  voltage then comes from the Batrium's own charger command. Its Remote scaling must be 10 for
+  Works with the charger on either bus, also in the Elcon set-up; the voltage then comes from
+  the Batrium's own charger command. Verified on the boat (2026-12): in the Elcon profile the
+  relay closes; in Native 2.0 the Batrium ignores the made-up status. Its Remote scaling must be 10 for
   voltage and current (Batrium wiki, TC/Elcon charger): the TC protocol is 0.1 V and 0.1 A per
   bit, and the T2 link reads and writes those frames so. The app shows the Batrium's bytes
   or its charger command meanwhile. Refused, and ended, while a charger is heard (that is the
@@ -596,7 +643,14 @@ its cards or tap **BOAT** to go back.
   they slide there and light up briefly.
 - **Route summary** (in the planner): the bridges passed (and how many open), the lowest
   fixed bridge, bridges without a known clearance, the narrowest and shallowest known
-  stretch, each with **Show**.
+  stretch, each with **Show**. Depth and width are known for few waterways (OpenStreetMap: in
+  the Dutch network about 5 % have a depth): "unknown" is the usual answer.
+- **Battery use** (since 1.5.0): each route shows "≈ n % battery", and the chosen one the
+  energy (kWh) and the charge left on arrival (a warning below 20 %). From the energy per
+  distance logged on the tablet (the efficiency card's log): at the planning speed's own
+  2 km/h band once it has 5 km of runs, else over all speeds. The battery's size: the
+  Batrium's capacity × voltage (without it 32 × 3.2 V × 280 Ah). The log starts with a known
+  trip of the Panta Rhei (42.6 km for 35 %: 236 Wh/km) that fades as real runs are added.
 - **Bridges:** the network has every bridge over the water from OpenStreetMap (in
   Noord-Holland about 4,000), with Rijkswaterstaat's FIS openings where it has them (about
   1,250 there; the national and provincial fairways, a few in Amsterdam's canal ring).
@@ -788,8 +842,9 @@ controller's fault list.
   under 5 s old): a moving average over the card's "averaged over" time (10–120 s,
   default 60 s), shown once the run has that much data (at most 30 s). Otherwise, when
   stopped, without a GPS fix or at the start of a run, it is the average of earlier runs
-  (kept on the tablet), marked **(avg)**. Hidden while charging, unless its "While
-  charging" is set to Shown.
+  (kept on the tablet), marked **(avg)**; the card is green only while it shows the current
+  run, grey for the average. Hidden while charging, unless its "While charging" is set to
+  Shown.
 - **12 V charger** (Victron Blue Smart): on the charger card (state, V, A) and in the battery
   details. Its Instant Readout key goes under Advanced (one field, saved as four T2
   settings and confirmed).

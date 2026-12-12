@@ -1,11 +1,13 @@
 /*
- * batrium.h -- Batrium WatchMon CAN messages, receive only. Two protocols, both
- * extended (29-bit) identifiers, little-endian, default 500 kbit/s. Which one a
- * WatchMon sends depends on its firmware / CAN settings; the decoder detects it.
+ * batrium.h -- Batrium WatchMon messages, receive only: Native 2.0 on CAN (little-endian,
+ * default 500 kbit/s), and the WatchMon's WiFi broadcasts (below).
  *
  * "Native 2.0" (docs/watchmon-native2-canbus-messaging---v1.0.pdf, 2018):
- *   base address + message number:
- *   +0x00  device versioning        10 s     hardware, firmware, serial
+ *   base address + message number. The document doesn't say standard or extended: the
+ *   boat's WatchMon (base 10) sends standard (11-bit) IDs 0x00A..0x011, a simulator
+ *   extended ones. Detection keeps the two apart and takes the base in the format it
+ *   was seen in; a base set by hand (bmsbase) is taken in either.
+ *   +0x00  device versioning        10 s (5 s on the boat)    hardware, firmware, serial
  *   +0x01  cell voltage limits      100 ms   min / max / avg mV, cell numbers
  *   +0x02  cell temperature limits  1 s      min / max / avg degC (+40 offset), cell numbers
  *   +0x03  cell bypass summary      1 s      cells in bypass / initial / final
@@ -19,27 +21,12 @@
  *   Shunt power (+0x04, bytes 4-5) is documented as int16 at 10 mW/bit but also as
  *   +/-150 kW, which int16 can't hold at that resolution: kept raw, use V x A.
  *
- * "WatchMon CAN messages" v1.4 (docs/watchmon-canbus-messaging---v1.4.pdf, 2016):
- *   fixed identifiers (decoded here):
- *   0x00111100  cell voltage limits      100 ms   min / max mV, cell numbers
- *   0x00111200  cell temperature limits  1 s      min / max degC, cell numbers
- *   0x00111300  cell bypass limits       1 s      cells in bypass / initial / final
- *   0x00111500  shunt                    100 ms   SoC (0.5 %/bit, -10 %), shunt degC, V (10 mV), A (float, mA)
- *   0x00111600  supervisor               1 s      supply V, ambient degC
- *   0x00111700  estimated time to full   10 s     minutes
- *   0x00111800  estimated time to empty  10 s     minutes
- *   0x00111900  capacity to limits       10 s     mAh to full, mAh to empty (floats)
- *   0x00140100  critical / warning       1 s      relay states and what tripped them
- *   0x00140200  thermal                  1 s      heat / cool
- *   0x00140300  charging                 1 s      charge flags, targets
- *   0x00140400  discharging              1 s      discharge flags, target
- *   The document's summary lists the control messages at 0x0012xx00, its sections at
- *   0x0014xx00: both are accepted. The current's sign isn't stated; taken as in Native
- *   2.0 (+ = charge). There is no SoH, no average cell voltage / temperature and no
- *   version message. The per cell-monitor messages (0x001D1101..) are not decoded.
+ * (The older "WatchMon CAN messages" v1.4 protocol, fixed IDs 0x0011xx00 / 0x0014xx00, was
+ * decoded up to 1.3.8; the boat's WatchMon speaks Native 2.0 or its Elcon charger profile.)
  */
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "can_if.h"
 
@@ -49,9 +36,12 @@ extern "C" {
 
 #define BATRIUM_DEFAULT_KBIT 500
 
-enum { BAT_PROTO_UNKNOWN = 0, BAT_PROTO_V14 = 1, BAT_PROTO_NATIVE2 = 2 };
+enum { BAT_PROTO_UNKNOWN = 0, BAT_PROTO_NATIVE2 = 2, BAT_PROTO_WIFI = 3 };   /* 1 was WatchMon CAN v1.4 */
 
-/* control flags (flags[]), byte index; bit 0 = relay state in both protocols */
+/* Native 2.0 ID format at the base */
+enum { BAT_FMT_ANY = 0, BAT_FMT_EXT = 1, BAT_FMT_STD = 2 };
+
+/* control flags (flags[]), byte index; bit 0 = relay state */
 enum { BAT_FLAG_CRITICAL = 0, BAT_FLAG_CHARGE, BAT_FLAG_DISCHARGE, BAT_FLAG_HEAT, BAT_FLAG_COOL, BAT_FLAG_BALANCE };
 #define BAT_F_ON          0x01u   /* critical: OK state; others: on (relay) */
 #define BAT_F_TRANSITION  0x02u   /* Native 2.0 */
@@ -66,38 +56,25 @@ enum { BAT_FLAG_CRITICAL = 0, BAT_FLAG_CHARGE, BAT_FLAG_DISCHARGE, BAT_FLAG_HEAT
 #define BAT_HAVE_STATE   0x20u    /* SoC known */
 #define BAT_HAVE_TARGETS 0x40u
 #define BAT_HAVE_FLAGS   0x80u
-/* which values exist (have2): they differ between the protocols */
+/* which values exist (have2): they differ between CAN and WiFi */
 #define BAT_HAVE2_CELL_AVG   0x01u
 #define BAT_HAVE2_TEMP_AVG   0x02u
 #define BAT_HAVE2_SOH        0x04u
-#define BAT_HAVE2_SHUNT_TEMP 0x08u
-#define BAT_HAVE2_TIME       0x10u    /* minutes to full / empty */
-#define BAT_HAVE2_WARNINGS   0x20u    /* warning relay and monitor flags */
-#define BAT_HAVE2_SUPERVISOR 0x40u
 #define BAT_HAVE2_CAPACITY   0x80u    /* remaining / nominal Ah */
-
-/* v1.4 monitor flags (crit_mon[0] / warn[1]) */
-#define BAT_MON1_LOW_CELL_V    0x01u
-#define BAT_MON1_HIGH_CELL_V   0x02u
-#define BAT_MON1_LOW_CELL_T    0x04u
-#define BAT_MON1_HIGH_CELL_T   0x08u
-#define BAT_MON1_LOW_SUPPLY_V  0x10u
-#define BAT_MON1_HIGH_SUPPLY_V 0x20u
-#define BAT_MON1_LOW_AMB_T     0x40u
-#define BAT_MON1_HIGH_AMB_T    0x80u
-/* crit_mon[1]: low shunt V, high shunt V, low idle V, max charge A, max discharge A (bits 0..4)
- * warn[2]:     low shunt V, high shunt V, low SoC, high SoC, max charge A, max discharge A (bits 0..5) */
 
 typedef struct {
     uint8_t  proto;             /* BAT_PROTO_* */
     uint32_t base;              /* Native 2.0 base in use; 0 = not found yet */
     bool     base_auto;         /* found by detection */
+    uint8_t  base_fmt;          /* BAT_FMT_*: the IDs' format at that base */
     uint8_t  have, have2;       /* BAT_HAVE_*, BAT_HAVE2_* */
     uint32_t t_last_ms;         /* last decoded frame */
+    uint32_t t_can_ms;          /* last Native 2.0 frame (CAN wins over WiFi while fresh) */
     uint32_t frames;
 
     uint16_t hw_version, fw_version;   /* Native 2.0; e.g. 400 = 4.00 */
     uint32_t serial;
+    uint16_t udp_system;        /* WiFi: the WatchMon's system ID */
 
     uint16_t cell_min_mv, cell_max_mv, cell_avg_mv;
     uint8_t  cell_min_no, cell_max_no;
@@ -110,16 +87,10 @@ typedef struct {
     int16_t  power_raw;         /* Native 2.0, as sent; see the note above */
     float    soc, soh;          /* % */
     float    remaining_ah, nominal_ah;
-    int16_t  shunt_temp;        /* degC (v1.4) */
-    float    supply_v;          /* WatchMon supply (v1.4) */
-    int16_t  ambient_temp;      /* degC (v1.4) */
-    uint16_t min_to_full, min_to_empty;   /* estimates (v1.4) */
     uint16_t target_raw[4];     /* charge V, charge A, discharge V, discharge A (raw, scale per config) */
     uint8_t  flags[6];          /* BAT_FLAG_* bytes */
-    uint8_t  crit_mon[2];       /* v1.4: what the critical relay saw */
-    uint8_t  warn[3];           /* v1.4: warning relay flags (bit 0 = on), monitor flags 1, 2 */
 
-    /* Native 2.0 base detection: recent extended IDs; a pattern seen at t_cand_ms is
+    /* Native 2.0 base detection: recent IDs (standard ones as id | BAT_KEY_STD); a pattern seen at t_cand_ms is
      * decided BAT_DETECT_SETTLE_MS later (see batrium.c) */
     uint32_t seen_id[32];
     uint8_t  seen_n, seen_next;
@@ -129,11 +100,43 @@ typedef struct {
 } batrium_t;
 
 #define BAT_DETECT_SETTLE_MS 500u
+#define BAT_CAN_FRESH_MS     3000u   /* Native 2.0 on CAN this recent: WiFi packets aren't taken */
+#define BAT_KEY_STD          0x20000000u   /* above any 29-bit ID */
 /* The base address tried first (the boat's WatchMon: base, remote and group address 10):
  * taken once its pattern has held for BAT_PREF_SETTLE_MS (one 100 ms cycle and a bit),
  * and preferred when several bases would match. */
 #define BAT_BASE_PREFERRED   0x0000000Au
 #define BAT_PREF_SETTLE_MS   150u
+
+/* WiFi UDP (docs/watchmon-wifi-udp-protocol-v0.5.pdf, software 1.0.24, 2017): the
+ * WatchMon broadcasts to UDP port 18542. Each packet: ':' (0x3A), the message type
+ * (uint16 little-endian, bytes 1-2: 0x5732 is sent 32 57), ',' (0x2C), system ID (uint16),
+ * hub ID (uint16), then the fields at the offsets the document gives (from the start of
+ * the packet). Only what Native 2.0 carries is decoded:
+ *   0x5732  system discovery       1.55 s  states (critical OK, charge / discharge rate: 0 off,
+ *                                          2 limited, 4 normal, heat, cool), versions, cells min /
+ *                                          max / avg mV, lowest temp, SoC (0.5 %, -5 %), shunt
+ *                                          V (0.01 V), A (float, mA)
+ *   0x3E33  combined status rapid  0.3 s   (0x3E5A in the document; same 48 bytes) cell
+ *                                          numbers, temps min / max / avg, cells in bypass. Its
+ *                                          shunt V / A (bytes 40-47) are zero on the boat's
+ *                                          WatchMon (firmware 3588): V and A from 0x5732 only.
+ *   0x3F34  combined status fast,  0.7 s   not documented (the boat's WatchMon, 50 bytes):
+ *           version 4                      only mAh to full / to empty (floats, bytes 26 / 30),
+ *                                          found on the boat (2026-12): 63.7 + 216.3 Ah = the
+ *                                          280 Ah pack, 216.3 / 280 = its SoC 77 %.
+ * The rest (cells one by one, set-ups, sessions, the document's older 0x3E5A / 0x3F33; ~15
+ * more types) is not decoded. Used while the CAN bus gives no Batrium data (Elcon profile
+ * there): Native 2.0 on CAN wins while it is fresh (BAT_CAN_FRESH_MS); a switch of source
+ * forgets what the other one sent (have, have2). */
+#define BATRIUM_UDP_PORT 18542
+#define BAT_UDP_DISCO    0x5732u
+#define BAT_UDP_RAPID    0x3E33u
+#define BAT_UDP_FAST_V4  0x3F34u
+/* The packet's message type, 0 when it isn't a WatchMon packet. */
+uint16_t batrium_udp_type(const uint8_t *p, size_t n);
+/* Feed a received packet. Returns true when it was decoded (state updated). */
+bool batrium_on_udp(batrium_t *b, const uint8_t *p, size_t n, uint32_t now_ms);
 
 /* base = 0: detect the protocol (and the Native 2.0 base address).
  * base != 0: Native 2.0 at that base address only. */

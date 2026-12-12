@@ -69,6 +69,17 @@ static void r_str(rd_t *r, char *dst)
     dst[k] = '\0';
     r->off += n;
 }
+/* a string of at most max bytes into dst (max + 1): false when longer (nothing cut) */
+static bool r_str_max(rd_t *r, char *dst, size_t max)
+{
+    size_t n = r_u8(r);
+    dst[0] = '\0';
+    if (n > max || !r_has(r, n)) return false;
+    memcpy(dst, r->p + r->off, n);
+    dst[n] = '\0';
+    r->off += n;
+    return true;
+}
 /* list count, limited to what fits */
 static uint8_t r_count(rd_t *r)
 {
@@ -146,6 +157,23 @@ size_t gp_encode(const gp_msg_t *m, uint8_t *buf, size_t cap)
         gp_w_f32(&w, m->u.bms.vic_v); gp_w_f32(&w, m->u.bms.vic_a); gp_w_u8(&w, (uint8_t)m->u.bms.vic_temp);
         gp_w_u8(&w, m->u.bms.ctl_flags); gp_w_u8(&w, m->u.bms.ctl_why); gp_w_u8(&w, m->u.bms.ctl_charge_flags);
         gp_w_f32(&w, m->u.bms.ctl_v); gp_w_f32(&w, m->u.bms.ctl_a);
+        gp_w_u8(&w, m->u.bms.ctl_bursts); gp_w_u8(&w, m->u.bms.wifi_flags); gp_w_u8(&w, (uint8_t)m->u.bms.wifi_rssi);
+        gp_w_u8(&w, m->u.bms.wifi_slot);
+        break;
+    case GP_WIFI:
+        if (m->u.wifi.n > GP_WIFI_NETS) return 0;
+        gp_w_u8(&w, m->u.wifi.flags); gp_w_u8(&w, (uint8_t)m->u.wifi.rssi); gp_w_u8(&w, m->u.wifi.slot);
+        for (int i = 0; i < 4; i++) gp_w_u8(&w, m->u.wifi.ip[i]);
+        gp_w_u32(&w, m->u.wifi.packets); gp_w_u32(&w, m->u.wifi.decoded); gp_w_str(&w, m->u.wifi.status);
+        gp_w_u8(&w, m->u.wifi.n);
+        for (uint8_t i = 0; i < m->u.wifi.n; i++) { gp_w_str(&w, m->u.wifi.net[i].ssid); gp_w_u8(&w, m->u.wifi.net[i].flags); }
+        break;
+    case GP_REQ_WIFI_GET:
+        gp_w_u8(&w, m->u.req.req_id);
+        break;
+    case GP_REQ_WIFI_SET:
+        gp_w_u8(&w, m->u.wifi_set.req_id); gp_w_u8(&w, m->u.wifi_set.slot);
+        gp_w_str(&w, m->u.wifi_set.ssid); gp_w_str(&w, m->u.wifi_set.pass);
         break;
     case GP_SETTINGS:
         if (m->u.settings.n > GP_MAX_ITEMS) return 0;
@@ -318,6 +346,10 @@ bool gp_decode(const uint8_t *msg, size_t len, gp_msg_t *m)
                 if (r_more(&r, GP_BMS_CTL_BLOCK)) {         /* charger control block */
                     m->u.bms.ctl_flags = r_u8(&r); m->u.bms.ctl_why = r_u8(&r); m->u.bms.ctl_charge_flags = r_u8(&r);
                     m->u.bms.ctl_v = r_f32(&r); m->u.bms.ctl_a = r_f32(&r);
+                    if (r_more(&r, GP_BMS_WIFI_BLOCK)) {    /* spoof bursts and WiFi */
+                        m->u.bms.ctl_bursts = r_u8(&r); m->u.bms.wifi_flags = r_u8(&r);
+                        m->u.bms.wifi_rssi = (int8_t)r_u8(&r); m->u.bms.wifi_slot = r_u8(&r);
+                    }
                 }
             }
         }
@@ -362,6 +394,25 @@ bool gp_decode(const uint8_t *msg, size_t len, gp_msg_t *m)
         break;
     case GP_REQ_NAME:
         m->u.name.req_id = r_u8(&r); r_str(&r, m->u.name.name);
+        break;
+    case GP_WIFI:
+        m->u.wifi.flags = r_u8(&r); m->u.wifi.rssi = (int8_t)r_u8(&r); m->u.wifi.slot = r_u8(&r);
+        for (int i = 0; i < 4; i++) m->u.wifi.ip[i] = r_u8(&r);
+        m->u.wifi.packets = r_u32(&r); m->u.wifi.decoded = r_u32(&r); r_str(&r, m->u.wifi.status);
+        m->u.wifi.n = r_u8(&r);
+        if (m->u.wifi.n > GP_WIFI_NETS) return false;
+        for (uint8_t i = 0; i < m->u.wifi.n && !r.bad; i++) {
+            if (!r_str_max(&r, m->u.wifi.net[i].ssid, GP_WIFI_SSID_MAX)) return false;
+            m->u.wifi.net[i].flags = r_u8(&r);
+        }
+        break;
+    case GP_REQ_WIFI_GET:
+        m->u.req.req_id = r_u8(&r);
+        break;
+    case GP_REQ_WIFI_SET:
+        m->u.wifi_set.req_id = r_u8(&r); m->u.wifi_set.slot = r_u8(&r);
+        /* whole or refused: a cut password would be a wrong one */
+        if (!r_str_max(&r, m->u.wifi_set.ssid, GP_WIFI_SSID_MAX) || !r_str_max(&r, m->u.wifi_set.pass, GP_WIFI_PASS_MAX)) return false;
         break;
 
     case GP_REQ_INFO: case GP_REQ_CATALOG: case GP_REQ_NODES: case GP_REQ_SETTINGS:

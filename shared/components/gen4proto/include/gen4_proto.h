@@ -55,6 +55,7 @@ enum {
     GP_RESULT    = 0x0A,     /* end of the answer to a request              */
     GP_BMS       = 0x0B,     /* event / reply: battery (Batrium) state        */
     GP_LAYOUT    = 0x0C,     /* reply: part of the stored display layout (since 1.3.6) */
+    GP_WIFI      = 0x0D,     /* reply: WiFi state and the saved networks, no passwords (since 1.5.0) */
 };
 
 /* client -> device: [type, request id, payload] */
@@ -89,7 +90,14 @@ enum {
                                     total 0 = delete). EVENT LAYOUT to every client when stored */
     GP_REQ_NAME        = 0x9A,   /* str boat name (0..GP_NAME_MAX, letters, digits, space - _; empty =
                                     the default): advertised as "Gen4Link_<name>" from now on */
+    /* since 1.5.0 */
+    GP_REQ_WIFI_GET    = 0x9B,   /* -> WIFI */
+    GP_REQ_WIFI_SET    = 0x9C,   /* u8 slot (1..GP_WIFI_NETS), str SSID (empty: delete), str password (empty:
+                                    an open network, or 8..64): a saved network (locked with blelock) */
 };
+#define GP_WIFI_NETS     3
+#define GP_WIFI_SSID_MAX 32
+#define GP_WIFI_PASS_MAX 64
 #define GP_LAYOUT_MAX    3072    /* bytes of the stored display layout (text, JSON); the app's
                                     largest possible one is about 2.7 KB */
 #define GP_LAYOUT_CHUNK  900     /* bytes per LAYOUT / LAYOUT_PUT */
@@ -140,6 +148,11 @@ enum {
     GP_SET_CHG_ON,         /* charge flag values meaning "charging on", bit n = value n (default 5: 0 and 2) */
     GP_SET_BLE_LOCK,       /* 34 (since 1.3.6): 1 = hardware settings locked (CAN, Batrium address, charger,
                               sleep, PIN, boat name). A client can set 1; 0 only over USB (console, web flasher) */
+    /* since 1.5.0 */
+    GP_SET_SPOOF_N,        /* 35: charger on CAN A (Elcon profile): made-up statuses per burst, 1..5 */
+    GP_SET_SPOOF_PAUSE_S,  /* ... pause after a burst, s */
+    GP_SET_SPOOF_TRIES,    /* ... bursts per charger session */
+    GP_SET_WIFI,           /* 0 / 1: WiFi (Batrium UDP) with thruster traffic, the charger or an app; networks over USB only for now */
     GP_SET_COUNT_          /* last + 1 */
 };
 
@@ -168,6 +181,12 @@ enum { GP_EV_ONLINE = 1, GP_EV_OFFLINE, GP_EV_READY, GP_EV_SLEEP, GP_EV_CONFIG, 
 
 /* SELECTION flags */
 #define GP_SEL_VIEW    0x01u   /* a view is active: the node polls the view, not this selection */
+
+/* WIFI / BMS wifi_flags */
+#define GP_WIFI_WANTED    0x01u /* wanted now: thruster traffic, the charger or an app, and the setting on */
+#define GP_WIFI_ON        0x02u /* the radio is on */
+#define GP_WIFI_CONNECTED 0x04u /* joined a network (it has an address) */
+#define GP_WIFI_NET_PASS  0x01u /* WIFI network flags: a password is saved */
 
 /* BMS flags */
 #define GP_BMS_PRESENT   0x01u /* heard recently */
@@ -226,11 +245,17 @@ typedef struct {                                   /* GP_BMS */
     uint8_t  ctl_why;                              /* why it doesn't charge: GP_CTL_WHY_* */
     uint8_t  ctl_charge_flags;                     /* the Batrium's charge flags byte, raw */
     float    ctl_v, ctl_a;                         /* the command sent to the charger */
+    /* block 5 (since 1.5.0): the spoof bursts (charger on CAN A) and the WiFi link */
+    uint8_t  ctl_bursts;                           /* spoof bursts sent while this charger is there */
+    uint8_t  wifi_flags;                           /* GP_WIFI_* */
+    int8_t   wifi_rssi;                            /* dBm, 0 when not connected */
+    uint8_t  wifi_slot;                            /* the network joined, 1..3; 0 none */
 } gp_bms_t;
 #define GP_BMS_V14_BLOCK 17   /* bytes of the appended blocks */
 #define GP_BMS_CHG_BLOCK 23
 #define GP_BMS_VIC_BLOCK 16
 #define GP_BMS_CTL_BLOCK 11
+#define GP_BMS_WIFI_BLOCK 4
 /* ctl_flags */
 #define GP_CTL_BUS_B     0x01u /* the charger is on CAN B: the device commands it */
 #define GP_CTL_ALLOWED   0x02u /* the Batrium allows charging */
@@ -239,6 +264,7 @@ typedef struct {                                   /* GP_BMS */
 #define GP_CTL_SPOOF     0x10u /* telling the Batrium a charger runs (made-up status) */
 #define GP_CTL_BATRIUM   0x20u /* the command comes from the Batrium's own TC command */
 #define GP_CTL_TEST      0x40u /* a spoof test is running (GP_REQ_CHG_TEST) */
+#define GP_CTL_PAUSE     0x80u /* charger on CAN A: pausing between spoof bursts (since 1.5.0) */
 /* ctl_why */
 #define GP_CTL_WHY_NONE       0   /* charging, or the charger on CAN A */
 #define GP_CTL_WHY_NO_BATRIUM 1   /* no Native 2.0 flags and no Batrium command */
@@ -272,6 +298,9 @@ typedef struct {
         /* GP_LAYOUT, GP_REQ_LAYOUT_PUT (req_id unused in LAYOUT); data as in ota */
         struct { uint8_t req_id; uint16_t total, offset, n; const uint8_t *data; } layout;
         struct { uint8_t req_id; char name[GP_STR_MAX]; } name;     /* GP_REQ_NAME */
+        struct { uint8_t req_id, slot; char ssid[GP_WIFI_SSID_MAX + 1], pass[GP_WIFI_PASS_MAX + 1]; } wifi_set;
+        struct { uint8_t flags, slot; int8_t rssi; uint8_t ip[4]; uint32_t packets, decoded; char status[GP_STR_MAX];
+                 uint8_t n; struct { char ssid[GP_WIFI_SSID_MAX + 1]; uint8_t flags; } net[GP_WIFI_NETS]; } wifi;
         /* requests (type >= 0x80); fields used per type:
          *   node: SELECTION, NODE_ADD/DEL, SIG_SET/DEL/CLEAR, MON_RESET, FAULTS, RESYNC
          *   sig: SIG_SET/DEL;  setting: SET;  mask: SUBSCRIBE

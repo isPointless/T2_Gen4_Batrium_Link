@@ -120,8 +120,22 @@ function effTau() {
     const c = cfg.cards.find((x) => x.type === 'efficiency');
     return c && EFF_TAUS.includes(c.avgS) ? c.avgS : EFF_TAU_DEF;
 }
-const eff = { whkm: null, t: 0, run: 0, moving: false, hist: stored('effHist', { wh: 0, m: 0 }) };
+const eff = { whkm: null, t: 0, run: 0, moving: false, hist: stored('effHist', { wh: 0, m: 0 }), bins: stored('effBins', {}) };
 if (!(eff.hist.wh >= 0 && eff.hist.m >= 0)) eff.hist = { wh: 0, m: 0 };
+if (!eff.bins || typeof eff.bins !== 'object') eff.bins = {};
+/* A known trip, added once to the log: the Panta Rhei's 42.6 km for 35 % of its 32S 280 Ah pack
+ * (32 x 3.2 V x 280 Ah = 28.7 kWh): 10.0 kWh, 236 Wh/km. It fades as real runs are added (the
+ * log halves every 500 km). */
+const EFF_SEED = { wh: 0.35 * 32 * 3.2 * 280, m: 42600 };
+if (!stored('effSeeded', false)) {
+    eff.hist = { wh: eff.hist.wh + EFF_SEED.wh, m: eff.hist.m + EFF_SEED.m };
+    localStorage.setItem('effHist', JSON.stringify(eff.hist));
+    localStorage.setItem('effSeeded', 'true');
+}
+/* the log per speed band (2 km/h wide): energy per distance rises steeply with speed, so a
+ * route is estimated at the planning speed once that band has some km of its own */
+const EFF_BAND_KMH = 2, EFF_BAND_MIN_M = 5000;
+const effBand = (mps) => Math.floor(mps * 3.6 / EFF_BAND_KMH);
 function usedPower() {
     const b = linkState === 'up' && link && link.bms;
     if (b && b.present && (b.have & 0x10)) return { w: -b.current * b.voltage, src: 'battery' };
@@ -149,13 +163,38 @@ function effTick() {
     eff.whkm = eff.whkm === null ? whkm : eff.whkm + a * (whkm - eff.whkm);
     eff.hist.wh += p.w * dt / 3600; eff.hist.m += mps * dt;
     if (eff.hist.m > 500000) { eff.hist.wh /= 2; eff.hist.m /= 2; }     /* the last few hundred km count */
-    if ((effTick.n = (effTick.n || 0) + 1) % 30 === 0) localStorage.setItem('effHist', JSON.stringify(eff.hist));
+    const bin = eff.bins[effBand(mps)] || (eff.bins[effBand(mps)] = { wh: 0, m: 0 });
+    bin.wh += p.w * dt / 3600; bin.m += mps * dt;
+    if (bin.m > 200000) { bin.wh /= 2; bin.m /= 2; }
+    if ((effTick.n = (effTick.n || 0) + 1) % 30 === 0) {
+        localStorage.setItem('effHist', JSON.stringify(eff.hist));
+        localStorage.setItem('effBins', JSON.stringify(eff.bins));
+    }
 }
+/* the battery's capacity, Wh: the Batrium's nominal Ah x its voltage; without it the Panta
+ * Rhei's 32S 280 Ah pack (32 x 3.2 V) */
+const CAP_WH_DEFAULT = 32 * 3.2 * 280;
+function batteryCapWh() {
+    const b = linkState === 'up' && link && link.bms;
+    return b && b.present && (b.have2 & 0x80) && (b.have & 0x10) && b.nominalAh > 1 ? b.nominalAh * b.voltage : CAP_WH_DEFAULT;
+}
+/** a route's expected energy at speed mps: { wh, whkm, pct, km (logged), band (true: that speed's
+ *  own log) }, or null without a log */
+function routeEnergy(meters, mps) {
+    const bin = eff.bins[effBand(mps)];
+    const src = bin && bin.m >= EFF_BAND_MIN_M ? bin : eff.hist.m >= 2000 ? eff.hist : null;
+    if (!src) return null;
+    const whkm = src.wh / src.m * 1000, wh = whkm * meters / 1000;
+    return { wh, whkm, pct: 100 * wh / batteryCapWh(), km: src.m / 1000, band: src === bin };
+}
+
+/** the energy per distance comes from the current run (not the logged average) */
+const effLive = () => eff.moving && eff.whkm !== null && eff.run >= Math.min(EFF_WARM, effTau());
 /** { text, fresh, avg }: avg when energy per distance (and so the range) is the average of earlier runs */
 function effValue(k) {
     const p = usedPower(), left = energyLeftWh();
     const typical = eff.hist.m > 2000 ? eff.hist.wh / eff.hist.m * 1000 : null;
-    const live = eff.moving && eff.whkm !== null && eff.run >= Math.min(EFF_WARM, effTau());
+    const live = effLive();
     const whkm = live ? eff.whkm : typical;
     const perUnit = cfg.spd === 'kn' ? 1.852 : 1;                    /* Wh per NM, NM */
     const T = (ok, f, avg) => ({ text: ok ? f() : '--', fresh: !!ok, avg: !!(ok && avg) });

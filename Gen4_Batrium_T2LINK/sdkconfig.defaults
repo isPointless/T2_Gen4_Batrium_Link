@@ -30,3 +30,12 @@ CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME=y
 CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
 CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
 CONFIG_SECURE_BOOT_SIGNING_KEY="../private/firmware/t2link_signing_key.pem"
+# WiFi (wifi_link.c): a station on the boat's LAN that only listens for the Batrium's UDP
+# broadcasts. No IPv6 (no global address a router could expose), a generic host name.
+CONFIG_LWIP_IPV6=n
+# silent on the network: no ping replies, no "port unreachable" (ICMP off); no TCP is used
+CONFIG_LWIP_ICMP=n
+CONFIG_LWIP_MAX_ACTIVE_TCP=1
+CONFIG_LWIP_MAX_LISTENING_TCP=1
+CONFIG_LWIP_LOCAL_HOSTNAME="t2link"
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y

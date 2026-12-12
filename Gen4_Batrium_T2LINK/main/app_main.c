@@ -35,6 +35,7 @@
  *   Z,<ms>,SLEEP                         going to deep sleep (bus silent)
  */
 #include <inttypes.h>
+#include "esp_timer.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,8 +45,11 @@
 #include "esp_secure_boot.h"
 #include "esp_app_desc.h"
 #include "esp_console.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_netif.h"
+#include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/message_buffer.h"
@@ -74,13 +78,14 @@
 #include "store.h"
 #include "remote.h"
 #include "sdo.h"
+#include "wifi_link.h"
 
 static const char *TAG = "gen4";
 
 #define NVS_NS  "gen4link"
 #define NVS_KEY "cfg"
 
-gen4_bus_t                   g_bus;
+gen4_bus_t                   g_bus EXT_RAM_BSS_ATTR;      /* 84 KB: PSRAM (tasks only, no ISR) */
 gen4_cfg_t                   g_cfg;              /* bit rate, sleep, boot delay, passkey; the rest lives in g_bus */
 static MessageBufferHandle_t g_out;
 static uint8_t               g_use = 0;          /* node for one-off commands */
@@ -105,7 +110,7 @@ static struct { uint8_t id; bool valid; gen4_fault_set_t s; } g_snap[GEN4_MAX_NO
 
 /* ------------------------------------------------------------ configuration */
 
-static char g_cfg_text[GEN4_CFG_TEXT_MAX];       /* cfg_load, or under g_cfg_lock */
+static char g_cfg_text[GEN4_CFG_TEXT_MAX] EXT_RAM_BSS_ATTR;       /* cfg_load, or under g_cfg_lock */
 
 static void cfg_load(void)
 {
@@ -215,10 +220,14 @@ static const app_setting_t s_settings[] = {
     { GP_SET_CHG_A,          "chga",      "charge current, 0.1 A (0 = not set)", 1, 3000, true, false },
     { GP_SET_CHG_LOW_A,      "chglowa",   "low-current mode: current, 0.1 A (0 = off)", 1, 3000, true, false },
     { GP_SET_CHG_LOW_MV,     "chglowmv",  "low-current mode from this highest cell voltage on, mV (0 = off)", 2000, 5000, true, false },
-    { GP_SET_SPOOF,          "spoof",     "tell the Batrium a charger runs until it does (only while its flags say charging is on)", 0, 1, false, false },
+    { GP_SET_SPOOF,          "spoof",     "tell the Batrium a charger runs until it does (charger on CAN B: while its flags say charging is on; on CAN A: bursts, spoofn)", 0, 1, false, false },
     { GP_SET_SPOOF_V,        "spoofv",    "that status's voltage, 0.1 V (0 = the shunt's voltage)", 1, 10000, true, false },
     { GP_SET_SPOOF_A,        "spoofa",    "that status's current, 0.1 A", 1, 3000, false, false },
     { GP_SET_CHG_ON,         "chgon",     "Batrium charge flag values meaning charging is on, bit n = value n (5 = values 0 and 2)", 1, 255, false, false },
+    { GP_SET_SPOOF_N,        "spoofn",    "charger on CAN A (Elcon profile): made-up statuses per burst", 1, 5, false, false },
+    { GP_SET_SPOOF_PAUSE_S,  "spoofpause", "charger on CAN A: pause after a burst, s", 10, 3600, false, false },
+    { GP_SET_SPOOF_TRIES,    "spooftries", "charger on CAN A: bursts while the charger stays (it charges, or comes back: new tries)", 1, 20, false, false },
+    { GP_SET_WIFI,           "wifi",      "WiFi for the Batrium's UDP data while the thrusters, the charger or an app are there", 0, 1, false, false },
     { GP_SET_BLE_LOCK,       "blelock",   "hardware settings locked over BLE (CAN, Batrium address, charger, sleep, PIN, boat name); BLE can only lock", 0, 1, false, false },
 };
 #define N_SETTINGS (sizeof(s_settings) / sizeof(s_settings[0]))
@@ -272,6 +281,10 @@ uint32_t app_setting_get(uint8_t id)
     case GP_SET_SPOOF_A:        return g_cfg.chg_spoof_a_da;
     case GP_SET_CHG_ON:         return g_cfg.chg_on_values;
     case GP_SET_BLE_LOCK:       return g_cfg.ble_lock ? 1 : 0;
+    case GP_SET_SPOOF_N:        return g_cfg.chg_spoof_n;
+    case GP_SET_SPOOF_PAUSE_S:  return g_cfg.chg_spoof_pause_s;
+    case GP_SET_SPOOF_TRIES:    return g_cfg.chg_spoof_tries;
+    case GP_SET_WIFI:           return g_cfg.wifi_on ? 1 : 0;
     default:                    return 0;
     }
 }
@@ -326,6 +339,10 @@ uint8_t app_setting_set(uint8_t id, uint32_t v)
     case GP_SET_SPOOF_A:        g_cfg.chg_spoof_a_da = (uint16_t)v; break;
     case GP_SET_CHG_ON:         g_cfg.chg_on_values = (uint8_t)v; break;
     case GP_SET_BLE_LOCK:       g_cfg.ble_lock = v != 0; break;
+    case GP_SET_SPOOF_N:        g_cfg.chg_spoof_n = (uint8_t)v; break;
+    case GP_SET_SPOOF_PAUSE_S:  g_cfg.chg_spoof_pause_s = (uint16_t)v; break;
+    case GP_SET_SPOOF_TRIES:    g_cfg.chg_spoof_tries = (uint8_t)v; break;
+    case GP_SET_WIFI:           g_cfg.wifi_on = v != 0; break;
     default:                    return GP_E_SETTING;
     }
     if (!app_cfg_save()) return GP_E_STORAGE;
@@ -495,6 +512,21 @@ static void ble_check(uint32_t t)
     else if (power_usb_connected()) ble_start(t, "USB");
 }
 
+/* WiFi (the Batrium's UDP data) while there is someone or something to show it to: thruster
+ * traffic, the charger heard, or an app connected; and a minute after. A charger check
+ * (timer wake-up) that hears nothing: no WiFi, no BLE. Not while Native 2.0 on CAN A gives the
+ * battery: the radio stays BLE's (and WiFi comes back by itself when CAN goes quiet). */
+#define WIFI_HOLD_MS 60000u
+
+static void wifi_check(uint32_t t)
+{
+    static uint32_t t_reason;
+    tc_charger_t c;
+    bool reason = (g_bus.t_rx_any && t - g_bus.t_rx_any < 3000u) || bms_charger(&c) || ble_link_paired_connections() > 0;
+    if (reason) t_reason = t ? t : 1;
+    wifi_link_want(g_cfg.wifi_on && !bms_can_battery() && t_reason && t - t_reason < WIFI_HOLD_MS);
+}
+
 /* Deep sleep when the thruster bus has been quiet for sleepidle s. Not while an app is
  * connected (unless sleepconn), nor in the first 5 min after power-up, nor while the charger is heard (charger check on: it
  * keeps reading a charging battery). After a battery-bus wake-up it stays awake at
@@ -538,6 +570,7 @@ static void sleep_check(uint32_t t)
         a_gpio = -1;
         timer_s = check_s;
     }
+    wifi_link_stop_now();
     can_twai_stop();
     power_deep_sleep(g_can.tx_gpio, g_can.rx_gpio, a_gpio, timer_s);
     /* only back here if sleep couldn't be set up */
@@ -605,6 +638,7 @@ static void can_task(void *arg)
             quiet_check(t);
             ble_check(t);
             bms_victron_tick(g_ble_on);
+            wifi_check(t);
         }
         if (!t_confirm && t - g_t_boot >= 30000) {     /* running fine for 30 s: keep this firmware */
             t_confirm = t;
@@ -1207,9 +1241,18 @@ static void print_chgctl(void)
 {
     static const char *why[] = { "", "no Batrium flags / command", "Batrium: charging off", "voltage / current not set",
                                  "Batrium's command: stop" };
-    if (!bms_charger_on_b()) { printf("charger control: off (charger on CAN A, listen only; chgbus 1 = on CAN B)\n"); return; }
     chgctl_t k;
     bms_chgctl(&k);
+    if (!bms_charger_on_b()) {
+        printf("charger on CAN A (Elcon profile): not commanded; spoof %s", g_cfg.chg_spoof ? "on" : "off (setting spoof)");
+        if (g_cfg.chg_spoof)
+            printf(": %u per burst, %u s pause, %u bursts; Batrium %s; %s, burst %u of %u, %" PRIu32 " sent",
+                   g_cfg.chg_spoof_n, g_cfg.chg_spoof_pause_s, g_cfg.chg_spoof_tries,
+                   k.from_batrium ? (k.allowed ? "says charge" : "says stop") : "command not heard",
+                   k.spoofing ? "SPOOFING" : k.pausing ? "pausing" : "idle", k.bursts, g_cfg.chg_spoof_tries, k.sent_spoof);
+        printf("\n");
+        return;
+    }
     printf("charger control (charger on CAN B): %s%s%s, command %.1f V %.1f A%s\n", k.on ? "CHARGE" : "STOP",
            k.low ? ", low current" : "", k.spoofing ? ", spoofing" : k.pausing ? ", spoof paused" : "",
            (double)k.cmd_v, (double)k.cmd_a, k.from_batrium ? " (Batrium's)" : " (settings)");
@@ -1264,13 +1307,115 @@ static int cmd_pdo(int argc, char **argv)
     return 0;
 }
 
+static int cmd_wifi(int argc, char **argv)
+{
+    if (argc >= 2 && (strcmp(argv[1], "on") == 0 || strcmp(argv[1], "off") == 0)) {
+        uint8_t st = app_setting_set(GP_SET_WIFI, strcmp(argv[1], "on") == 0);
+        printf("%s\n", st == GP_OK ? "saved" : "not saved");
+        return st == GP_OK ? 0 : 1;
+    }
+    if (argc >= 4 && strcmp(argv[1], "add") == 0) {
+        int slot = atoi(argv[2]) - 1;
+        const char *pass = argc >= 5 ? argv[4] : "";
+        if (slot < 0 || slot >= WIFI_NETS) { printf("slot 1..%d\n", WIFI_NETS); return 1; }
+        if (!wifi_link_net_set(slot, argv[3], pass)) {
+            printf("not saved: SSID 1..%d characters, password empty (open network) or 8..%d\n", WIFI_SSID_MAX, WIFI_PASS_MAX);
+            return 1;
+        }
+        printf("network %d: %s saved%s\n", slot + 1, argv[3], pass[0] ? "" : " (open, no password)");
+        return 0;
+    }
+    if (argc >= 3 && strcmp(argv[1], "del") == 0) {
+        int slot = atoi(argv[2]) - 1;
+        if (slot < 0 || slot >= WIFI_NETS || !wifi_link_net_del(slot)) { printf("slot 1..%d\n", WIFI_NETS); return 1; }
+        printf("network %d deleted\n", slot + 1);
+        return 0;
+    }
+    if (argc >= 2 && strcmp(argv[1], "drop") == 0) { wifi_link_drop(); printf("connection broken (test): it joins again by itself\n"); return 0; }
+    if (argc >= 3 && strcmp(argv[1], "pkt") == 0) {
+        uint32_t want;
+        if (!parse_u32(argv[2], &want)) { printf("usage: wifi pkt <type, e.g. 0x3E33>\n"); return 1; }
+        static wifi_type_t ty[WIFI_TYPES_MAX];
+        size_t n = wifi_link_types(ty, WIFI_TYPES_MAX);
+        for (size_t i = 0; i < n; i++) {
+            if (ty[i].type != want) continue;
+            size_t len = ty[i].len < WIFI_TYPE_KEEP ? ty[i].len : WIFI_TYPE_KEEP;
+            printf("0x%04X, %u bytes:\n", ty[i].type, ty[i].len);
+            for (size_t k = 0; k < len; k++) printf("%s%02X%s", k % 16 == 0 ? (k ? "\n" : "") : "", ty[i].data[k], k % 16 == 15 ? "" : " ");
+            printf("\n");
+            return 0;
+        }
+        printf("not heard\n");
+        return 1;
+    }
+    if (argc >= 2 && strcmp(argv[1], "pkts") == 0) {
+        if (argc >= 3 && strcmp(argv[2], "reset") == 0) { wifi_link_types_reset(); printf("cleared\n"); return 0; }
+        static wifi_type_t ty[WIFI_TYPES_MAX];
+        size_t n = wifi_link_types(ty, WIFI_TYPES_MAX);
+        uint32_t t = (uint32_t)(esp_timer_get_time() / 1000);
+        printf("%u WatchMon message types\n", (unsigned)n);
+        for (size_t i = 0; i < n; i++) {
+            const wifi_type_t *e = &ty[i];
+            const char *name = e->type == BAT_UDP_RAPID ? " rapid (decoded)" : e->type == BAT_UDP_FAST_V4 ? " fast v4 (Ah decoded)"
+                             : e->type == BAT_UDP_DISCO ? " discovery (decoded)" : "";
+            printf("0x%04X  %3u bytes  n %-6" PRIu32 " every %5" PRIu32 " ms  last %" PRIu32 " ms ago%s\n", e->type, e->len, e->count,
+                   e->count > 1 ? (e->t_last_ms - e->t_first_ms) / (e->count - 1) : 0, t - e->t_last_ms, name);
+        }
+        return 0;
+    }
+    if (argc >= 2) { printf("usage: wifi | wifi on|off | wifi add <1-3> <ssid> [password] | wifi del <1-3> | wifi pkts [reset] | wifi pkt <type>\n"); return 1; }
+    wifi_link_state_t s;
+    wifi_link_state(&s);
+    printf("WiFi (Batrium UDP, LAN only, receive only): setting %s; %s, %s\n", g_cfg.wifi_on ? "on (thrusters, charger or app)" : "off",
+           s.wanted ? "wanted now" : "not wanted now (no thrusters, charger or app)", s.running ? "running" : "off");
+    if (s.connected)
+        printf("connected to %s, %d dBm, " IPSTR " / " IPSTR "\n", s.ssid, s.rssi, IP2STR((esp_ip4_addr_t *)&s.ip),
+               IP2STR((esp_ip4_addr_t *)&s.netmask));
+    else if (s.running && s.why) printf("not connected: %s\n", s.why);
+    printf("UDP: %" PRIu32 " packets, %" PRIu32 " decoded, %" PRIu32 " not a WatchMon's, %" PRIu32 " from outside the LAN (dropped); %" PRIu32 " connects\n",
+           s.packets, s.decoded, s.other, s.foreign, s.connects);
+    printf("memory: internal %u free (largest block %u), PSRAM %u of %u free\n",
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
+    for (int i = 0; i < WIFI_NETS; i++) {
+        char ssid[WIFI_SSID_MAX + 1];
+        bool pw = false;
+        if (wifi_link_net_get(i, ssid, &pw)) printf("network %d: %s%s\n", i + 1, ssid, pw ? "" : " (open)");
+        else printf("network %d: -\n", i + 1);
+    }
+    return 0;
+}
+
+static int cmd_bms_ids(int argc, char **argv)
+{
+    if (argc >= 3 && strcmp(argv[2], "reset") == 0) { bms_ids_reset(); printf("ID table cleared\n"); return 0; }
+    static bms_id_t ids[BMS_IDS_MAX];
+    uint32_t lost;
+    size_t n = bms_ids(ids, BMS_IDS_MAX, &lost);
+    uint32_t t = (uint32_t)(esp_timer_get_time() / 1000);
+    printf("%u IDs on the battery bus (CAN A)%s\n", (unsigned)n, lost ? ", table full" : "");
+    for (size_t i = 0; i < n; i++) {
+        const bms_id_t *e = &ids[i];
+        uint32_t span = e->t_last_ms - e->t_first_ms;
+        printf(e->ext ? "%08" PRIX32 " " : "     %03" PRIX32 " ", e->id);
+        printf("%s%u  ", e->rtr ? "RTR " : "", e->dlc);
+        for (int k = 0; k < 8; k++) { if (k < e->dlc) printf("%02X ", e->data[k]); else printf("   "); }
+        printf(" n %-7" PRIu32 " every %5" PRIu32 " ms  last %" PRIu32 " ms ago\n", e->count,
+               e->count > 1 ? span / (e->count - 1) : 0, t - e->t_last_ms);
+    }
+    if (lost) printf("%" PRIu32 " frames of further IDs not listed\n", lost);
+    return 0;
+}
+
 static int cmd_bms(int argc, char **argv)
 {
-    (void)argc; (void)argv;
+    if (argc >= 2 && strcmp(argv[1], "ids") == 0) return cmd_bms_ids(argc, argv);
     batrium_t b;
     bool present = bms_snapshot(&b);
     printf("battery CAN (CAN A, %s) %" PRIu32 " kbit/s, protocol %s", spican_chip_name(), g_cfg.bms_kbit, batrium_proto_name(b.proto));
-    if (b.proto == BAT_PROTO_NATIVE2) printf(", base 0x%08" PRIX32 "%s", b.base, b.base_auto ? " (detected)" : "");
+    if (b.proto == BAT_PROTO_NATIVE2) printf(", base 0x%08" PRIX32 "%s%s", b.base,
+                                          b.base_fmt == BAT_FMT_STD ? " standard IDs" : b.base_fmt == BAT_FMT_EXT ? " extended IDs" : "",
+                                          b.base_auto ? " (detected)" : "");
     else if (b.proto == BAT_PROTO_UNKNOWN && g_cfg.bms_base == 0) printf(" (detecting)");
     printf(", %" PRIu32 " Batrium frames (%" PRIu32 " on the bus), %" PRIu32 " overflows, REC %u\n", b.frames,
            bms_bus_frames(), spican_overflows(), spican_rx_errors());
@@ -1293,13 +1438,7 @@ static int cmd_bms(int argc, char **argv)
     printf("state    SoC %.2f %%", (double)b.soc);
     if (b.have2 & BAT_HAVE2_SOH) printf("  SoH %.2f %%", (double)b.soh);
     if (b.have2 & BAT_HAVE2_CAPACITY) printf("  %.1f / %.1f Ah", (double)b.remaining_ah, (double)b.nominal_ah);
-    if (b.have2 & BAT_HAVE2_TIME) printf("  full in %u min, empty in %u min", b.min_to_full, b.min_to_empty);
     printf("\n");
-    if (b.have2 & (BAT_HAVE2_SHUNT_TEMP | BAT_HAVE2_SUPERVISOR))
-        printf("watchmon shunt %d degC, supply %.2f V, ambient %d degC\n", b.shunt_temp, (double)b.supply_v, b.ambient_temp);
-    if (b.have2 & BAT_HAVE2_WARNINGS)
-        printf("monitor  critical 0x%02X 0x%02X, warning relay %s, warning 0x%02X 0x%02X\n", b.crit_mon[0], b.crit_mon[1],
-               (b.warn[0] & 1) ? "ON" : "off", b.warn[1], b.warn[2]);
     printf("cells    %u..%u mV (avg %u; #%u / #%u)  %u in bypass\n", b.cell_min_mv, b.cell_max_mv, b.cell_avg_mv,
            b.cell_min_no, b.cell_max_no, b.bypass);
     printf("temps    %d..%d degC (avg %d; #%u / #%u)\n", b.temp_min, b.temp_max, b.temp_avg, b.temp_min_no, b.temp_max_no);
@@ -1372,7 +1511,8 @@ static void register_commands(void)
         { .command = "faultlist", .help = "faultlist [on|off]: read 0x5300 when a node comes online (saved)", .func = cmd_faultlist },
         { .command = "pdo",     .help = "pdo [on|off]: the controllers' transmit PDOs (read, seen) / use them (saved)", .func = cmd_pdo },
         { .command = "busload", .help = "busload [reset]: thruster bus load per kind of traffic",         .func = cmd_busload },
-        { .command = "bms",     .help = "bms: battery bus: Batrium and charger state",                    .func = cmd_bms },
+        { .command = "bms",     .help = "bms | bms ids [reset]: battery bus: Batrium and charger state / every ID heard on it",                    .func = cmd_bms },
+        { .command = "wifi",    .help = "wifi | wifi on|off | wifi add <1-3> <ssid> [password] | wifi del <1-3> | wifi pkts [reset] | wifi pkt <type>: WiFi for the Batrium's UDP data (networks saved, USB only)", .func = cmd_wifi },
         { .command = "chgtest", .help = "chgtest [s]: spoof test, the made-up charger status on CAN A (0 = stop)", .func = cmd_chgtest },
         { .command = "ble",     .help = "ble | ble pin <6 digits> | ble lock on|off: BLE state / pairing passkey (saved, restarts) / bus and charger settings over USB only", .func = cmd_ble },
         { .command = "config",  .help = "config | config save | config reset",                         .func = cmd_config },
@@ -1393,7 +1533,7 @@ static void register_commands(void)
     for (size_t i = 0; i < N_SETTINGS; i++) {
         const app_setting_t *st = &s_settings[i];
         if (st->id == GP_SET_CAN_KBIT || st->id == GP_SET_FAULTLIST || st->id == GP_SET_SLEEP_ON ||
-            st->id == GP_SET_SLEEP_IDLE_S || st->id == GP_SET_PDO) continue;                 /* own commands above */
+            st->id == GP_SET_SLEEP_IDLE_S || st->id == GP_SET_PDO || st->id == GP_SET_WIFI) continue;                 /* own commands above */
         snprintf(help[i], sizeof(help[i]), "%s [value]: %s (saved)", st->cmd, st->what);
         esp_console_cmd_t c = { .command = st->cmd, .help = help[i], .func = cmd_setting };
         ESP_ERROR_CHECK(esp_console_cmd_register(&c));
@@ -1438,6 +1578,7 @@ void app_main(void)
     if (g_wake != POWER_WAKE_TIMER) ble_start(g_t_boot, power_wake_name(g_wake));
     bms_victron_key(g_cfg.vic_key);
     bms_start(g_cfg.bms_kbit, g_cfg.bms_base);
+    wifi_link_init();
 
     xTaskCreatePinnedToCore(out_task, "out", 3072, NULL, 3, NULL, 1);
     xTaskCreatePinnedToCore(can_task, "can", 6144, NULL, 6, NULL, 0);

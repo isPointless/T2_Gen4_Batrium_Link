@@ -79,7 +79,7 @@ function cleanLayout(o) {
         if (c.type === 'node') {
             if (!Number.isInteger(c.id) || c.id < 1 || c.id > 127 || ids.has(c.id)) return null;
             ids.add(c.id);
-            Object.assign(x, { id: c.id, bars: !!c.bars, invert: !!c.invert });
+            Object.assign(x, { id: c.id, bars: !!c.bars, invert: !!c.invert, barsSrc: c.barsSrc === 'trq' ? 'trq' : 'dem' });
         } else {
             if (cards.some((y) => y.type === c.type)) return null;          /* one battery, charger, efficiency card */
             x.show = c.show !== false;
@@ -174,6 +174,7 @@ async function onSynced(l) {
     await syncLayout(l);
     await configureNodes();
     try { await l.refreshBms(); } catch (e) { /* older T2 link */ }
+    try { await l.getWifi(); } catch (e) { /* older T2 link */ }
     linkState = 'up';
     for (const f of T2_FORMS) f.verify();
     verifyPin();
@@ -192,10 +193,17 @@ function wire(l) {
         for (const c of changed) if (c.ok && c.key) seen.set(node + ':' + c.key, t);
     });
     l.on('sleep', () => { t2Sleeping = true; });
+    l.on('bms', () => { bmsRxT = Date.now(); });
     l.on('layout', () => { if (l === link && linkState === 'up') syncLayout(l).then(() => configureNodes()).then(() => applyViews()); });
     l.on('ready', () => render());
     l.on('online', () => applyViews());
-    l.on('config', () => { if (screen === 'settings') { for (const f of T2_FORMS) f.render(); renderLock(); if (tab === 'system') renderUpdates(); } });
+    l.on('config', () => {
+        if (screen !== 'settings') return;
+        for (const f of T2_FORMS) f.render();
+        renderLock();
+        if (tab === 'system') renderUpdates();
+        if (tab === 'basic') loadWifi();                  /* another client may have changed the networks */
+    });
     l.on('error', (e) => console.log('gen4link: ' + (e && e.message)));
 }
 

@@ -7,7 +7,8 @@ Every document the code relies on, and what it was used for.
 | File | What it is | Used for |
 |---|---|---|
 | `watchmon-native2-canbus-messaging---v1.0.pdf` | Batrium WatchMon "Canbus Native 2.0 messages", v1.0 (6/07/2018) | `shared/components/batrium`: the Native 2.0 protocol (base address + 0..7, message rates used for the base detection) |
-| `watchmon-canbus-messaging---v1.4.pdf` | Batrium WatchMon "Canbus messages", v1.4 (25/03/2016) | `shared/components/batrium`: the older protocol with fixed identifiers (0x0011xx00, 0x0014xx00), incl. time to full / empty and the relay reasons |
+| `watchmon-canbus-messaging---v1.4.pdf` | Batrium WatchMon "Canbus messages", v1.4 (25/03/2016) | the older protocol with fixed identifiers (0x0011xx00, 0x0014xx00); decoded up to 1.3.8, removed since |
+| `watchmon-wifi-udp-protocol-v0.5.pdf` | Batrium WatchMon "Wifi UDP protocol", v0.5 (23/04/2017, software 1.0.24) | `shared/components/batrium`: the WiFi broadcasts (port 18542, message layout); the boat's WatchMon (firmware 3588) sends newer type numbers, see `batrium.h` |
 | `HK-M-series-3-3kw-TC-charger-VER-A.pdf` | TC (Tiecheng) HK-M series 3.3 kW charger | `shared/components/batrium/tc_charger.c`: CAN protocol 1000 (0x1806E5F4 / 0x18FF50E5), bit rates |
 | `T-2Can-Fd_V1.0.pdf` | LilyGO T-2Can FD schematic | MCP2518FD with a 40 MHz crystal on "CAN A" (SPI, INT on GPIO8), TWAI on GPIO7/6 to "CAN B", isolated transceivers always powered |
 | `T-2Can_V1.0-Sch.pdf` | LilyGO T-2Can (older) schematic | MCP2515 with a 16 MHz crystal on "CAN A" (the driver supports both) |
@@ -28,19 +29,11 @@ Every document the code relies on, and what it was used for.
 
 ## Open points in the sources
 
-- **Two Batrium protocols.** Which one a WatchMon sends depends on its firmware / CAN
-  settings. The decoder detects which: fixed v1.4 identifiers, or the Native 2.0 pattern.
+- **Native 2.0 ID format.** The document doesn't say standard or extended identifiers. The
+  boat's WatchMon sends standard ones (base 10: 0x00A … 0x011); the decoder takes both.
 - **Native 2.0 base address.** The Native 2.0 document doesn't give a default base
   address. The decoder detects it from the traffic, or it can be set with `bmsbase`
   (which also forces Native 2.0).
-- **v1.4 control identifiers.** The v1.4 document's summary lists the control messages at
-  0x0012xx00, but its sections use 0x0014xx00. Both are accepted.
-- **v1.4 current sign.** The v1.4 document doesn't state the sign of the shunt current. It
-  is taken as in Native 2.0 (+ = charge). Check it on the boat: "Current out" on the
-  display should be positive while the thrusters run.
-- **v1.4 cell monitors.** The per cell-monitor messages (0x001D1101..) are not decoded.
-  They're excluded from the Native 2.0 detection, because their consecutive identifiers
-  would otherwise look like a base address.
 - **Batrium shunt power.** Message +0x04, bytes 4–5, is documented as int16 at
   10 mW/bit, but also with a range of ±150 kW. Both can't be true. The T2LINK sends
   voltage × current as the power instead.

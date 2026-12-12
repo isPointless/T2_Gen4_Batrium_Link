@@ -27,6 +27,10 @@
  *                        highest cell (mV) on (0 = off), spoof (1 = on), spoof voltage (0.1 V,
  *                        0 = the shunt's) and current (0.1 A), charge flag values meaning "on"
  *                        (bit n = value n)
+ *   spoofburst 3 60 5    charger on CAN A (Elcon profile): made-up statuses per burst, pause s, bursts
+ *                        per charger session
+ *   wifi 1               WiFi for the Batrium's UDP data while the thrusters are on (the networks
+ *                        are kept apart in NVS, not in this text)
  *   probe 2000           ms between probes of an absent configured node, 0 = never
  *   ident 6              identification attempts of a node that doesn't answer
  *   fails 3              failures in a row before a signal is suspended
@@ -91,6 +95,10 @@ typedef struct {
     bool            chg_spoof;
     uint16_t        chg_spoof_v_dv, chg_spoof_a_da;  /* 0 V = the shunt's voltage */
     uint8_t         chg_on_values;   /* charge flag values meaning "charging on", bit n = value n */
+    uint8_t         chg_spoof_n;     /* charger on CAN A: statuses per burst (1..5) */
+    uint16_t        chg_spoof_pause_s;
+    uint8_t         chg_spoof_tries; /* bursts per charger session */
+    bool            wifi_on;         /* WiFi (Batrium UDP) while the thrusters are on */
     bool            ble_lock;        /* bus and charger settings only over USB (console "ble lock") */
     uint32_t        probe_ms;
     uint32_t        ident_tries;

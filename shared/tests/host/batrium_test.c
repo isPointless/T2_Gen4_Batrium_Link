@@ -130,6 +130,22 @@ static void test_udp(void)
           (double)b.voltage, (double)b.current);
     CHECK(b.flags[BAT_FLAG_CRITICAL] == BAT_F_ON && b.flags[BAT_FLAG_CHARGE] == (BAT_F_ON | BAT_F_LIMITED) &&
           b.flags[BAT_FLAG_DISCHARGE] == BAT_F_ON && b.flags[BAT_FLAG_COOL] == BAT_F_ON && !b.flags[BAT_FLAG_HEAT], "flags");
+    /* floats from the network: NaN / infinite / impossible values are dropped, nothing changes */
+    {
+        float v0 = b.current, ah0 = b.remaining_ah;
+        udp_head(p, BAT_UDP_DISCO, false); put_f32(p + 44, NAN);
+        CHECK(!batrium_on_udp(&b, p, 50, 35) && b.current == v0, "NaN current taken");
+        put_f32(p + 44, INFINITY);
+        CHECK(!batrium_on_udp(&b, p, 50, 35), "infinite current taken");
+        put_f32(p + 44, 5e6f);
+        CHECK(!batrium_on_udp(&b, p, 50, 35), "5000 A taken");
+        put_f32(p + 44, 1000.0f); p[41] = 255;
+        CHECK(!batrium_on_udp(&b, p, 50, 35), "SoC 122.5 %% taken");
+        p[41] = 214;                                                 /* 102 %: the Batrium's calibration top */
+        CHECK(batrium_on_udp(&b, p, 50, 35) && NEAR(b.soc, 102.0f), "SoC 102 %% refused");
+        udp_head(p, BAT_UDP_FAST_V4, false); put_f32(p + 26, NAN); put_f32(p + 30, 1000.0f);
+        CHECK(!batrium_on_udp(&b, p, 50, 35) && b.remaining_ah == ah0, "NaN capacity taken");
+    }
     /* not a WatchMon packet; an unknown type */
     p[0] = 'x';
     CHECK(batrium_udp_type(p, 50) == 0 && !batrium_on_udp(&b, p, 50, 40), "other packet");

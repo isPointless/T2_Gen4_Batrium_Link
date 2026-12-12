@@ -165,15 +165,35 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
         }
     }
 
+    /** Bluetooth switched off (or the stack restarting): Android closes our connection itself,
+     *  without the disconnect callback, so the page would wait for it forever. Reported as gone
+     *  here; the page's reconnect loop connects again once Bluetooth is back. */
+    private val adapterState = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)) {
+                BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> main.post {
+                    if (gatt != null || state != "idle") {
+                        Log.w(TAG, "Bluetooth off: connection gone")
+                        closeGatt()
+                        report("idle", "Bluetooth is off")
+                    }
+                }
+            }
+        }
+    }
+
     init {
         val f = IntentFilter(BluetoothDevice.ACTION_PAIRING_REQUEST).apply { priority = IntentFilter.SYSTEM_HIGH_PRIORITY - 1 }
+        val a = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
         val b = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
         if (Build.VERSION.SDK_INT >= 33) {
             ctx.registerReceiver(pairing, f, Context.RECEIVER_EXPORTED)
             ctx.registerReceiver(bonding, b, Context.RECEIVER_EXPORTED)
+            ctx.registerReceiver(adapterState, a, Context.RECEIVER_EXPORTED)
         } else {
             ctx.registerReceiver(pairing, f)
             ctx.registerReceiver(bonding, b)
+            ctx.registerReceiver(adapterState, a)
         }
     }
 
@@ -407,5 +427,6 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
         closeGatt()
         try { ctx.unregisterReceiver(pairing) } catch (_: Exception) {}
         try { ctx.unregisterReceiver(bonding) } catch (_: Exception) {}
+        try { ctx.unregisterReceiver(adapterState) } catch (_: Exception) {}
     }
 }

@@ -181,20 +181,24 @@ bool batrium_on_udp(batrium_t *b, const uint8_t *p, size_t n, uint32_t now_ms)
     case BAT_UDP_FAST_V4: {
         if (n < 34) return false;
         float to_full = f32(p + 26), to_empty = f32(p + 30);
-        if (!(to_full >= 0.0f && to_empty >= 0.0f && to_full + to_empty < 1e7f)) return false;   /* not what was found */
+        /* floats from the network: a packet with NaN, infinity or an impossible size is dropped */
+        if (!(to_full >= 0.0f && to_empty >= 0.0f && to_full + to_empty < 1e7f)) return false;
         b->remaining_ah = to_empty / 1000.0f;
         b->nominal_ah = (to_full + to_empty) / 1000.0f;
         b->have2 |= BAT_HAVE2_CAPACITY;
         break;
     }
-    case BAT_UDP_DISCO:
+    case BAT_UDP_DISCO: {
         if (n < 48) return false;
+        float ma = f32(p + 44);
+        if (!(ma > -2e6f && ma < 2e6f)) return false;               /* NaN, infinity, beyond +-2000 A: dropped */
+        if (p[41] > 220) return false;      /* SoC above 105 % (the Batrium allows up to 102 % for calibration): not a WatchMon's */
         b->fw_version = u16(p + 16); b->hw_version = u16(p + 18);
         b->cell_min_mv = u16(p + 31); b->cell_max_mv = u16(p + 33); b->cell_avg_mv = u16(p + 35);
         b->temp_min = (int16_t)(p[37] - 40);
         b->soc = (float)p[41] * 0.5f - 5.0f;
         b->voltage = (float)u16(p + 42) * 0.01f;
-        b->current = f32(p + 44) / 1000.0f;
+        b->current = ma / 1000.0f;
         b->have |= BAT_HAVE_CELLS | BAT_HAVE_SHUNT | BAT_HAVE_STATE;
         b->have2 |= BAT_HAVE2_CELL_AVG;
         b->flags[BAT_FLAG_CRITICAL] = p[26] ? BAT_F_ON : 0;
@@ -204,6 +208,7 @@ bool batrium_on_udp(batrium_t *b, const uint8_t *p, size_t n, uint32_t now_ms)
         b->flags[BAT_FLAG_COOL] = p[30] ? BAT_F_ON : 0;
         b->have |= BAT_HAVE_VERSION | BAT_HAVE_FLAGS;
         break;
+    }
     default:
         return false;
     }

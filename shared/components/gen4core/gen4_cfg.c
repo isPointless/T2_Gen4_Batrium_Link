@@ -1,6 +1,7 @@
 /*
  * gen4_cfg.c -- the persistent configuration as text. See gen4_cfg.h.
  */
+#include <errno.h>
 #include "gen4_cfg.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -104,12 +105,14 @@ size_t gen4_cfg_to_text(const gen4_cfg_t *c, char *buf, size_t cap)
     return n;
 }
 
+/* a number 0..0xFFFFFFFF: no sign, nothing after it, nothing that wraps */
 static bool parse_u(const char *s, uint32_t *v)
 {
     char *end;
-    if (!s || !*s) return false;
-    unsigned long x = strtoul(s, &end, 0);
-    if (*end) return false;
+    if (!s || !*s || *s == '-' || *s == '+') return false;
+    errno = 0;
+    unsigned long long x = strtoull(s, &end, 0);
+    if (*end || errno || x > 0xFFFFFFFFull) return false;
     *v = (uint32_t)x;
     return true;
 }

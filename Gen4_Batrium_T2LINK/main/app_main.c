@@ -34,6 +34,7 @@
  *   B,<ms>,<V>,<A>,<SoC>,<temps>,<cells> battery (Batrium), once per second
  *   Z,<ms>,SLEEP                         going to deep sleep (bus silent)
  */
+#include <errno.h>
 #include <inttypes.h>
 #include "esp_timer.h"
 #include <stdio.h>
@@ -684,12 +685,14 @@ static bool wait_cmd(gen4_node_t *n)
     return false;
 }
 
+/* a number 0..0xFFFFFFFF (decimal or 0x hex): no sign, nothing after it, nothing that wraps */
 static bool parse_u32(const char *s, uint32_t *v)
 {
     char *end;
-    if (!s || !*s) return false;
-    unsigned long x = strtoul(s, &end, 0);
-    if (*end) return false;
+    if (!s || !*s || *s == '-' || *s == '+' || *s == ' ') return false;
+    errno = 0;
+    unsigned long long x = strtoull(s, &end, 0);
+    if (*end || errno || x > 0xFFFFFFFFull) return false;
     *v = (uint32_t)x;
     return true;
 }
@@ -1268,7 +1271,8 @@ static int cmd_chgtest(int argc, char **argv)
     char why[48] = "";
     uint8_t st = bms_charger_test(s, why, sizeof(why));
     if (st != GP_OK) printf("not started: %s\n", why);
-    else printf(s ? "spoof test: the made-up charger status on CAN A for %" PRIu32 " s\n" : "spoof test stopped\n", s);
+    else printf(s ? "spoof test: the made-up charger status on CAN A for %" PRIu32 " s\n" : "spoof test stopped\n",
+                s > CHGCTL_TEST_MAX_S ? CHGCTL_TEST_MAX_S : s);
     return st == GP_OK ? 0 : 1;
 }
 

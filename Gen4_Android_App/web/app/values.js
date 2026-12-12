@@ -134,8 +134,11 @@ function effTau() {
     return c && EFF_TAUS.includes(c.avgS) ? c.avgS : EFF_TAU_DEF;
 }
 const eff = { whkm: null, t: 0, run: 0, moving: false, hist: stored('effHist', { wh: 0, m: 0 }), bins: stored('effBins', {}) };
-if (!(eff.hist.wh >= 0 && eff.hist.m >= 0)) eff.hist = { wh: 0, m: 0 };
-if (!eff.bins || typeof eff.bins !== 'object') eff.bins = {};
+/* the stored log, checked: a NaN or negative entry (bad data once) would spoil every estimate */
+const okLog = (x) => x && Number.isFinite(x.wh) && Number.isFinite(x.m) && x.wh >= 0 && x.m >= 0;
+if (!okLog(eff.hist)) eff.hist = { wh: 0, m: 0 };
+if (!eff.bins || typeof eff.bins !== 'object' || Array.isArray(eff.bins)) eff.bins = {};
+for (const k of Object.keys(eff.bins)) if (!/^\d{1,2}$/.test(k) || !okLog(eff.bins[k])) delete eff.bins[k];
 /* A first figure, added once to the log: the Panta Rhei's 42.6 km for 35 % of its 32S 280 Ah pack
  * (32 x 3.2 V x 280 Ah = 28.7 kWh): 236 Wh/km, weighted as only 5 km, so the boat's own runs
  * take over after a trip or two. (1.5.0 first added it as the whole 42.6 km: swapped once.) */
@@ -175,7 +178,7 @@ function effTick() {
     if (!eff.moving) { eff.whkm = null; eff.run = 0; return; }        /* the next run starts afresh */
     const p = usedPower();
     if (!p || p.w <= 0 || dt <= 0 || dt > 5) return;
-    if (mps > EFF_MAX_MPS || p.w > 200000) return;                  /* a GPS jump or a bad reading: not logged */
+    if (!Number.isFinite(p.w) || !Number.isFinite(mps) || mps > EFF_MAX_MPS || p.w > 200000) return;   /* a GPS jump or a bad reading: not logged */
     eff.run += dt;
     const whkm = p.w / mps / 3.6, a = Math.min(1, dt / Math.min(effTau(), eff.run));
     eff.whkm = eff.whkm === null ? whkm : eff.whkm + a * (whkm - eff.whkm);

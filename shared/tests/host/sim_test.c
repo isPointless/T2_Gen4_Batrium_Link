@@ -927,6 +927,8 @@ static void test_config(void)
     CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nspoofburst 5 120 3\nwifi 0\n") == 0 && c2.chg_spoof_n == 5 &&
           c2.chg_spoof_pause_s == 120 && c2.chg_spoof_tries == 3 && !c2.wifi_on, "spoofburst, wifi");
     CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nspoofburst 6 120 3\n") == 1 && c2.chg_spoof_n == 3, "spoofburst out of range");
+    CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nchglisten -5\nbms 500 0x1FFFFFFFF\nalive 99999999999999999999\n") == 3 &&
+          c2.chg_listen_s == 5 && c2.bms_base == 0, "negative / too large numbers taken");
     CHECK(gen4_cfg_from_text(&c2, "gen4link 1\nquiet 0\npdo 0\nbmswake 0 30\nchglisten 8\nsleepconn 1\n") == 0 && !c2.quiet &&
           !c2.use_pdo && c2.bms_wake_s == 0 && c2.chg_check_min == 30 && c2.chg_listen_s == 8 && c2.sleep_conn,
           "quiet, bmswake, chglisten, sleepconn");

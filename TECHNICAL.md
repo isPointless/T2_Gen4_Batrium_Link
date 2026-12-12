@@ -124,6 +124,25 @@ broadcasts lost at a 50 ms BLE interval; a broken connection back with data in 7
 WiFi networks set from the app; the battery card's grey / "--" without data; the route
 planner's battery usage.
 
+**Attack and failure tests (2026-12-12):**
+- **Fuzzing** (AddressSanitizer, UBSan; 3 million inputs each): the BLE message decoder and
+  fragments, the CAN Batrium and TC decoders, the WiFi UDP decoder, the configuration text,
+  the charger control fed with all of it, the Victron decoder. No crash; found and fixed:
+  NaN / infinite / impossible values from WiFi (now dropped; they would have spoilt the app's
+  efficiency log for good).
+- **Network:** no open TCP port, no ping answer; fake WatchMon packets from another device
+  dropped; 1.1 million malformed, oversized and NaN packets from the WatchMon's own address:
+  no crash, no memory change, no bad values.
+- **BLE, through the paired tablet, past the app's checks:** with the lock on every setting,
+  WiFi and charger request refused by the T2 itself; out-of-range and oversized fields refused
+  (never cut); 150 garbage fragments: no effect.
+- **Bad connections:** WiFi broken four times in a row, 60 % packet loss, silences of 5, 15 and
+  45 s: back by itself each time. Bluetooth off for 70 s: the T2 turned WiFi off after 60 s;
+  found and fixed: the app didn't reconnect after Bluetooth came back on (Android closes the
+  connection without telling); now back within 6 s.
+- **USB console:** wrong, negative, too large and too long arguments refused (fixed: a
+  negative number was read as a huge one).
+
 **Not verified yet:**
 - **The spoof bursts** with shore power and the Batrium commanding charge (Elcon set-up).
 - **The WatchMon on the boat's router** (RUT956; its client isolation must be off).
@@ -131,7 +150,7 @@ planner's battery usage.
 - **Sleep and the charger check** on the boat (without USB).
 
 **Tests:**
-- host tests: core 422, bus load 14, Batrium 68, charger control 2401, Victron 8,
+- host tests: core 423, bus load 14, Batrium 74, charger control 2401, Victron 8,
   protocol 479 checks;
 - JavaScript client: 1720 checks;
 - all pass, and both builds are clean.

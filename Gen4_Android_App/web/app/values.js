@@ -31,13 +31,25 @@ function nodeValue(card, k) {
     else { r = val(card.id, NF[k].sigs[0]); text = r ? fmt(r.v, NF[k].dec) : '--'; }
     return { text, fresh: !!(r && r.fresh) };
 }
+/* The battery's figures: live while the T2 link hears the Batrium (it reports it present for
+ * 3 s after a message); after that the last live ones in grey, for BAT_GRACE_MS (a connection
+ * hiccup); then '--', except the charge: its last known value, grey. */
+const BAT_GRACE_MS = 30000;
+let lastSoc = null, batLast = null, batLastT = 0;
+function batSnap() {
+    const b = linkState === 'up' && link && link.bms;
+    if (b && b.present && bmsState() !== 'off') { batLast = b; batLastT = Date.now(); return { b, live: true }; }
+    return { b: batLast && Date.now() - batLastT < BAT_GRACE_MS ? batLast : null, live: false };
+}
 function batValue(k) {
     if (k === 'sog') { const r = gpsSpeed(); return { text: r ? r.v.toFixed(1) : '--', fresh: !!(r && r.fresh) }; }
-    const st = bmsState(), b = linkState === 'up' && link && link.bms, fresh = st !== 'off' && st !== 'nolink';
+    const s = batSnap(), b = s.b, fresh = s.live;
     const has = (bit) => b && (b.have & bit), has2 = (bit) => b && (b.have2 & bit);
     const T = (ok, f) => ({ text: ok ? f() : '--', fresh });
     switch (k) {
-    case 'soc':   return T(has(0x20), () => b.soc.toFixed(0));
+    case 'soc':
+        if (fresh && has(0x20)) lastSoc = b.soc;
+        return { text: lastSoc === null ? '--' : lastSoc.toFixed(0), fresh: !!(fresh && has(0x20)) };
     case 'power': return T(has(0x10), () => fmtP(-b.current * b.voltage));
     case 'out':   return T(has(0x10), () => (-b.current).toFixed(1));
     case 'v':     return T(has(0x10), () => b.voltage.toFixed(1));
@@ -123,14 +135,18 @@ function effTau() {
 const eff = { whkm: null, t: 0, run: 0, moving: false, hist: stored('effHist', { wh: 0, m: 0 }), bins: stored('effBins', {}) };
 if (!(eff.hist.wh >= 0 && eff.hist.m >= 0)) eff.hist = { wh: 0, m: 0 };
 if (!eff.bins || typeof eff.bins !== 'object') eff.bins = {};
-/* A known trip, added once to the log: the Panta Rhei's 42.6 km for 35 % of its 32S 280 Ah pack
- * (32 x 3.2 V x 280 Ah = 28.7 kWh): 10.0 kWh, 236 Wh/km. It fades as real runs are added (the
- * log halves every 500 km). */
-const EFF_SEED = { wh: 0.35 * 32 * 3.2 * 280, m: 42600 };
-if (!stored('effSeeded', false)) {
+/* A first figure, added once to the log: the Panta Rhei's 42.6 km for 35 % of its 32S 280 Ah pack
+ * (32 x 3.2 V x 280 Ah = 28.7 kWh): 236 Wh/km, weighted as only 5 km, so the boat's own runs
+ * take over after a trip or two. (1.5.0 first added it as the whole 42.6 km: swapped once.) */
+const EFF_SEED_WHKM = 0.35 * 32 * 3.2 * 280 / 42.6;
+const EFF_SEED = { wh: EFF_SEED_WHKM * 5, m: 5000 }, EFF_SEED_OLD = { wh: EFF_SEED_WHKM * 42.6, m: 42600 };
+if (!stored('effSeed5', false)) {
+    if (stored('effSeeded', false) && eff.hist.m >= EFF_SEED_OLD.m)
+        eff.hist = { wh: Math.max(0, eff.hist.wh - EFF_SEED_OLD.wh), m: eff.hist.m - EFF_SEED_OLD.m };
     eff.hist = { wh: eff.hist.wh + EFF_SEED.wh, m: eff.hist.m + EFF_SEED.m };
     localStorage.setItem('effHist', JSON.stringify(eff.hist));
     localStorage.setItem('effSeeded', 'true');
+    localStorage.setItem('effSeed5', 'true');
 }
 /* the log per speed band (2 km/h wide): energy per distance rises steeply with speed, so a
  * route is estimated at the planning speed once that band has some km of its own */

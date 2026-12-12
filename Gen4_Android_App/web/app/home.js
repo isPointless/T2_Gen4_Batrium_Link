@@ -121,12 +121,14 @@ function addSocBars(mark, rt) {
         mark.parentNode.insertBefore(g, mark.nextSibling);
     }
 }
+/* the drawing's battery bars: grey without live data (the last known charge, as on the card) */
 function renderSocBars(rt, b, charging) {
     if (!rt.segs) return;
-    const soc = b && (b.have & 0x20) ? Math.max(0, Math.min(100, b.soc)) : null;
+    const sn = batSnap(), live = sn.live && !!(sn.b.have & 0x20);
+    const soc = live ? Math.max(0, Math.min(100, sn.b.soc)) : lastSoc;
     const n = soc === null ? 0 : Math.max(soc > 0 ? 1 : 0, Math.round(soc / 20));
     rt.segs.forEach((list, k) => list.forEach((s) => {
-        const cls = 'socseg' + (k < n ? '' : ' off') + (charging && k === n && n < 5 ? ' next' : '');
+        const cls = 'socseg' + (k < n ? (live ? '' : ' stale') : ' off') + (live && charging && k === n && n < 5 ? ' next' : '');
         if (s.getAttribute('class') !== cls) s.setAttribute('class', cls);
     }));
 }
@@ -198,6 +200,9 @@ function buildHome() {
                  bars: c.bars ? { port: el.querySelectorAll('.bars.port span'), stbd: el.querySelectorAll('.bars.stbd span') } : null };
     });
     boatDirty = true;
+    /* the drawing's marks, charge bars and arrows belong to these cards: rebuilt with them (a
+     * layout loaded from the T2 link rebuilt the cards only, and the drawing stayed with the old) */
+    requestAnimationFrame(layoutHome);
 }
 
 /* big figures as large as the card allows: first an estimate from the room, then measured: a row
@@ -270,7 +275,7 @@ function showState(rt, st, banner) {
 }
 
 function renderHome() {
-    if (visibleCards().join() !== shownKey) { buildHome(); requestAnimationFrame(layoutHome); }
+    if (visibleCards().join() !== shownKey) buildHome();
     cfg.cards.forEach((c, i) => {
         const rt = cardRt[i];
         if (!rt) return;
@@ -327,10 +332,10 @@ function renderHome() {
         showSrc(rt, linkState === 'up' && b && b.present ? (b.proto === 3 ? 'UDP' : 'CAN') : '');
         for (const f of c.fields) { const r = batValue(f.k); setB(rt.vals[f.k], r.text, r.fresh); }
         fitCheck(rt);
-        if (rt.socfill) {
-            const soc = b && (b.have & 0x20) ? Math.max(0, Math.min(100, b.soc)) : 0;
+        if (rt.socfill) {                    /* without live data: the last known charge, grey */
+            const r = batValue('soc'), soc = lastSoc === null ? 0 : Math.max(0, Math.min(100, lastSoc));
             rt.socfill.style.height = soc + '%';
-            rt.socfill.style.background = soc < 20 ? 'var(--fault)' : soc < 40 ? 'var(--warn)' : 'var(--ok)';
+            rt.socfill.style.background = !r.fresh ? 'var(--dim)' : soc < 20 ? 'var(--fault)' : soc < 40 ? 'var(--warn)' : 'var(--ok)';
         }
         renderSocBars(rt, b, chargerOn(b) && b.chgA > 0.2);
         const cl = rt.chg;

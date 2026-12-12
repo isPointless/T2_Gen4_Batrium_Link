@@ -4,6 +4,12 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.BitmapFactory
 import android.graphics.RectF
+import android.hardware.GeomagneticField
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.view.Surface
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -98,6 +104,7 @@ class MapController(
         if (on) ensureMap()
         view?.visibility = if (on) View.VISIBLE else View.INVISIBLE
         if (on) { view?.onStart(); view?.onResume() } else { view?.onPause() }
+        compassListen()
     }
 
     @JavascriptInterface
@@ -262,10 +269,70 @@ class MapController(
     @JavascriptInterface
     fun setCourseUp(on: Boolean) = main.post {
         courseUp = on
+        compassListen()
         if (!on) map?.let { m -> m.cameraPosition = CameraPosition.Builder(m.cameraPosition).bearing(0.0).build() }
         last?.let { if (following) moveCamera(it, false) }
     }
     private var courseUp = false
+
+    // ------------------------------------------------------------- compass (course up from the tablet's heading)
+    // Course up turns the map by the GPS course (the direction of travel; default: a tablet on a
+    // magnetic mount next to electric motors has an unreliable compass), or by the tablet's
+    // compass (rotation vector, for the screen's rotation, true north). Listened to only while
+    // it is used: the map shown, course up, compass chosen.
+
+    private var useCompass = false
+    private var heading: Double? = null          // degrees, true north, smoothed
+    private var tHeadingCam = 0L
+    private val sensors by lazy { act.getSystemService(android.content.Context.SENSOR_SERVICE) as SensorManager }
+    private val compass = object : SensorEventListener {
+        private val r = FloatArray(9); private val rr = FloatArray(9); private val o = FloatArray(3)
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+        override fun onSensorChanged(e: SensorEvent) {
+            SensorManager.getRotationMatrixFromVector(r, e.values)
+            @Suppress("DEPRECATION")
+            val rot = act.windowManager.defaultDisplay.rotation
+            val (x, y) = when (rot) {
+                Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
+                Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Y
+                Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Y to SensorManager.AXIS_X
+                else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
+            }
+            SensorManager.remapCoordinateSystem(r, x, y, rr)
+            SensorManager.getOrientation(rr, o)
+            var deg = Math.toDegrees(o[0].toDouble())
+            last?.let { p ->                       // magnetic to true north, where the boat is
+                deg += GeomagneticField(p[0].toFloat(), p[1].toFloat(), 0f, System.currentTimeMillis()).declination
+            }
+            deg = (deg + 360.0) % 360.0
+            val h = heading
+            heading = if (h == null) deg else (h + 0.15 * (((deg - h + 540.0) % 360.0) - 180.0) + 360.0) % 360.0
+            val t = System.currentTimeMillis()
+            if (t - tHeadingCam >= 200 && following && courseUp) {       // the camera at most 5 times a second
+                tHeadingCam = t
+                last?.let { moveCamera(it, false, 200) }
+            }
+        }
+    }
+    private var listening = false
+    private fun compassListen() {
+        val want = useCompass && courseUp && shown
+        if (want == listening) return
+        listening = want
+        val s = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        if (want && s != null) sensors.registerListener(compass, s, SensorManager.SENSOR_DELAY_UI)
+        else { sensors.unregisterListener(compass); heading = null }
+    }
+
+    /** course up from the compass (true) or the GPS course (false) */
+    @JavascriptInterface
+    fun setCompass(on: Boolean) = main.post {
+        useCompass = on
+        compassListen()
+        last?.let { if (following && courseUp) moveCamera(it, false) }
+    }
+    @JavascriptInterface
+    fun hasCompass(): Boolean = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null
 
     private var routeJson = ""
     private fun drawRoute() {
@@ -444,19 +511,20 @@ class MapController(
         s.getSourceAs<GeoJsonSource>("course")?.setGeoJson(line)
     }
 
-    private fun moveCamera(p: DoubleArray, jump: Boolean) {
+    private fun moveCamera(p: DoubleArray, jump: Boolean, ms: Int = 900) {
         val m = map ?: return
+        val up = if (!courseUp) 0.0 else if (useCompass) heading ?: p[3] else p[3]
         val pos = CameraPosition.Builder().target(LatLng(p[0], p[1]))
             .zoom(if (jump) maxOf(m.cameraPosition.zoom, 14.0) else m.cameraPosition.zoom)
-            .bearing(if (courseUp) p[3] else 0.0).padding(inset()).build()
-        if (jump) m.cameraPosition = pos else m.easeCamera(CameraUpdateFactory.newCameraPosition(pos), 900)
+            .bearing(up).padding(inset()).build()
+        if (jump) m.cameraPosition = pos else m.easeCamera(CameraUpdateFactory.newCameraPosition(pos), ms)
     }
 
     // ------------------------------------------------------------- lifecycle
 
     fun onStart() { if (!started) { started = true }; if (shown) view?.onStart() }
-    fun onResume() { if (shown) view?.onResume() }
-    fun onPause() { view?.onPause() }
+    fun onResume() { if (shown) view?.onResume(); compassListen() }
+    fun onPause() { view?.onPause(); if (listening) { listening = false; sensors.unregisterListener(compass) } }
     fun onStop() { view?.onStop() }
     fun onLowMemory() { view?.onLowMemory() }
     fun onDestroy() { view?.onDestroy() }

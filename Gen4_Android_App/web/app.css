@@ -289,6 +289,7 @@ html.mapmode, html.mapmode body, html.mapmode main { background: transparent; }
 /* charge bars in the drawing's battery boxes: muted, red at the bottom to green at the top */
 #boat .socseg { stroke: none; }
 #boat .socseg.off { fill: #2a3138; opacity: .75; }
+#boat .socseg.stale { fill: #5b6670; }          /* no live data: the last known charge, grey */
 #boat .socseg.next { animation: blink 1.2s infinite; }
 #boat .mark.batmark, #boat .mark.batmark * { fill: color-mix(in srgb, var(--c, var(--off)) 18%, #1c2227) !important; }
 

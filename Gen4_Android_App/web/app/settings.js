@@ -715,6 +715,7 @@ function applyMapPrefs() {
     if (!HAS_MAP) return;
     BoatMap.setLayers(JSON.stringify(cfg.layers));
     BoatMap.setCourseUp(courseUp);
+    if (BoatMap.setCompass) BoatMap.setCompass(cfg.nav.heading === 'compass');
 }
 
 function renderNavSettings() {
@@ -725,6 +726,7 @@ function renderNavSettings() {
     segSet('#nav-eta', n.eta);
     segSet('#nav-margin', n.margin);
     segSet('#nav-reroute', n.reroute ? 1 : 0);
+    segSet('#nav-heading', n.heading === 'compass' ? 'compass' : 'gps');
     for (const k of ['draft', 'beam', 'air']) if (document.activeElement !== $('#nav-' + k)) $('#nav-' + k).value = n[k] || '';
     $('#layers').innerHTML = LAYER_NAMES.map(([k, t]) => `<div class="set"><label>${esc(t)}</label>` +
         `<div class="seg" data-layer="${k}"><button data-v="1" class="${cfg.layers[k] ? 'on' : ''}">On</button>` +
@@ -742,6 +744,7 @@ function bindNavSettings() {
     $$('#nav-eta button').forEach((b) => b.onclick = () => { cfg.nav.eta = b.dataset.v; save(); });
     $$('#nav-margin button').forEach((b) => b.onclick = () => { cfg.nav.margin = +b.dataset.v; save(); if (planner) computePlan(); });
     $$('#nav-reroute button').forEach((b) => b.onclick = () => { cfg.nav.reroute = b.dataset.v === '1'; save(); });
+    $$('#nav-heading button').forEach((b) => b.onclick = () => { cfg.nav.heading = b.dataset.v; save(); applyMapPrefs(); });
     for (const k of ['draft', 'beam', 'air']) $('#nav-' + k).onchange = () => {
         const v = parseFloat(String($('#nav-' + k).value).replace(',', '.'));
         cfg.nav[k] = v > 0 && v < 30 ? Math.round(v * 100) / 100 : 0;

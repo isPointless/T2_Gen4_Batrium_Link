@@ -588,6 +588,9 @@ default).
     muted red at the bottom to green at the top; while charging the next bar blinks.
   - **Power** in kW or W, **speed over ground** in km/h or knots (Basic tab).
   - The big figures grow with the card.
+- **No battery data:** while the T2 link doesn't hear the Batrium (or isn't connected), the
+  battery card keeps its last figures in grey for 30 s, then shows "--"; the charge stays at
+  its last known value, grey, and so do the drawing's battery bars.
 - **Charging:** when a charger is on the battery bus, a line under the battery card
   shows it, e.g. "⚡ Charging 38.5 A at 55.2 V · BMS allows 56.0 V, 40.0 A", or the
   charger's fault.
@@ -620,7 +623,10 @@ its cards or tap **BOAT** to go back.
 - **North up**, except while navigating: then the same button switches between **N North
   up** and **⬆ Course up** (the map turns with the course; lit while on). Panning shows
   **◎ Centre** again, which returns to the orientation you had. Stopping the route goes
-  back to north up.
+  back to north up. **Course up from** (Maps & navigation): the GPS course (default: the
+  direction of travel, needs some speed) or the tablet's compass (also standing still; true
+  north, for the screen's rotation, smoothed), but a magnetic mount, motors and cables can
+  turn a compass.
 - **Offline:** the map is a file on the tablet (`nl-<date>.pmtiles`, about 830 MB for the
   Netherlands). Download it under Settings → Updates & kiosk → the release "Map". Over
   Wi-Fi only: the app refuses it on a metered connection (the boat's 4G router, a hotspot).
@@ -645,12 +651,12 @@ its cards or tap **BOAT** to go back.
   fixed bridge, bridges without a known clearance, the narrowest and shallowest known
   stretch, each with **Show**. Depth and width are known for few waterways (OpenStreetMap: in
   the Dutch network about 5 % have a depth): "unknown" is the usual answer.
-- **Battery use** (since 1.5.0): each route shows "≈ n % battery", and the chosen one the
+- **Battery usage** (since 1.5.0): each route shows "≈ n % battery usage", and the chosen one the
   energy (kWh) and the charge left on arrival (a warning below 20 %). From the energy per
   distance logged on the tablet (the efficiency card's log): at the planning speed's own
   2 km/h band once it has 5 km of runs, else over all speeds. The battery's size: the
   Batrium's capacity × voltage (without it 32 × 3.2 V × 280 Ah). The log starts with a known
-  trip of the Panta Rhei (42.6 km for 35 %: 236 Wh/km) that fades as real runs are added.
+  trip of the Panta Rhei (42.6 km for 35 %: 236 Wh/km), weighted as 5 km, so real runs take over quickly.
 - **Bridges:** the network has every bridge over the water from OpenStreetMap (in
   Noord-Holland about 4,000), with Rijkswaterstaat's FIS openings where it has them (about
   1,250 there; the national and provincial fairways, a few in Amsterdam's canal ring).

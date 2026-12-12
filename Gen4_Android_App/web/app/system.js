@@ -203,6 +203,7 @@ async function flashFirmware(name) {
         if (!await ask('Already installed', 'The T2 link runs exactly this firmware already. Send it anyway?', { yes: 'Send' })) return;
     const t0 = Date.now();
     progress('Updating the T2 link', 'Sending…', 0);
+    if (window.Native && Native.setFast) Native.setFast(true);         /* a fast connection while sending */
     try { await link.subscribe(SUB.STATE); } catch (e) { /* fewer notifications while sending; not essential */ }
     try {
         const r = await link.updateFirmware(img, (done, total) => {
@@ -215,6 +216,8 @@ async function flashFirmware(name) {
         closeModal();
         try { await link.subscribe(SUB.ALL); } catch (x) { /* gone */ }
         ask('Update failed', e.message + '\n\nThe T2 link keeps its current firmware.', { no: false });
+    } finally {
+        if (window.Native && Native.setFast) Native.setFast(false);
     }
 }
 

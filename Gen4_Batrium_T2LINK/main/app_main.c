@@ -525,7 +525,8 @@ static void wifi_check(uint32_t t)
     tc_charger_t c;
     bool reason = (g_bus.t_rx_any && t - g_bus.t_rx_any < 3000u) || bms_charger(&c) || ble_link_paired_connections() > 0;
     if (reason) t_reason = t ? t : 1;
-    wifi_link_want(g_cfg.wifi_on && !bms_can_battery() && t_reason && t - t_reason < WIFI_HOLD_MS);
+    /* not during a firmware update either: the radio is all Bluetooth's then */
+    wifi_link_want(g_cfg.wifi_on && !bms_can_battery() && !ota_active() && t_reason && t - t_reason < WIFI_HOLD_MS);
 }
 
 /* Deep sleep when the thruster bus has been quiet for sleepidle s. Not while an app is

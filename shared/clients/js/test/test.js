@@ -174,7 +174,7 @@ class SimDevice {
         this.requests.push(q);
         await Promise.resolve();
         const status = this.execute(q);
-        this.send({ type: MSG.RESULT, reqId: q.reqId, status, text: '' });
+        if (status >= 0) this.send({ type: MSG.RESULT, reqId: q.reqId, status, text: '' });
     }
     nodeMsg(id) {
         const n = this.nodes.get(id);
@@ -198,6 +198,14 @@ class SimDevice {
             this.sel.get(q.node).set(q.sig, q.value); return 0;
         case REQ.SET: if (q.setting === 2 && q.value < 10) return STATUS.RANGE; this.settings[q.setting] = q.value; return 0;
         case REQ.MON_RESET: case REQ.VIEW: case REQ.VIEW_END: return 0;
+        case REQ.OTA_BEGIN: this.ota = new Uint8Array(q.value); this.otaGot = 0; return 0;
+        case REQ.OTA_DATA:
+            if (q.offset + q.data.length === this.otaGot) return 0;           /* sent again: already written */
+            if (q.offset !== this.otaGot) return STATUS.UPDATE;
+            this.ota.set(q.data, q.offset); this.otaGot += q.data.length;
+            if (this.loseOtaAnswer && q.offset === this.loseOtaAnswer) { this.loseOtaAnswer = 0; return -1; }   /* its answer lost */
+            return 0;
+        case REQ.OTA_END: return this.otaGot === this.ota.length ? STATUS.OK_RESTARTING : STATUS.UPDATE;
         case REQ.LAYOUT_GET:
             if (this.noLayout) return STATUS.BAD_REQUEST;
             for (let off = 0; off < this.layout.length; off += 900)
@@ -266,6 +274,20 @@ class SimDevice {
     check(!link.nodes.has(2) && link.nodes.has(1), 'refreshNodes drops nodes no longer listed');
     dev.nodes.set(2, { flags: 4, idState: 0, sw: '' }); dev.sel.set(2, new Map());
     await link.refreshNodes(); await link.refreshSelection();
+
+    /* a firmware update whose answer to one part gets lost: that part is sent again, the update
+     * completes, nothing is written twice */
+    {
+        const img = Uint8Array.from({ length: 5000 }, (_, i) => (i * 13) & 0xFF);
+        link.options.otaPartMs = 150;
+        dev.loseOtaAnswer = 960 * 2;
+        const before = dev.requests.length;
+        const r = await link.updateFirmware(img);
+        const parts = dev.requests.slice(before).filter((q) => q.type === REQ.OTA_DATA).length;
+        check(r.status === STATUS.OK_RESTARTING && dev.ota.every((x, i) => x === img[i]), 'update with a lost answer completes');
+        check(parts === Math.ceil(5000 / 960) + 1, 'the part with the lost answer sent once more: ' + parts + ' parts');
+        link.options.otaPartMs = 15000;
+    }
 
     /* the display layout: none, stored in parts, read back, older device */
     check(await link.getLayout() === null, 'no layout stored: null');

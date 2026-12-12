@@ -274,6 +274,12 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
     @JavascriptInterface
     fun state(): String = state
 
+    /** fast (a firmware update: high priority, ~11-15 ms) or normal (balanced, 30-50 ms) */
+    @JavascriptInterface
+    fun setFast(on: Boolean) = main.post {
+        gatt?.requestConnectionPriority(if (on) BluetoothGatt.CONNECTION_PRIORITY_HIGH else BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
+    }
+
     private fun closeGatt() {
         bondWait = false
         gatt?.let { try { it.disconnect(); it.close() } catch (_: Exception) {} }

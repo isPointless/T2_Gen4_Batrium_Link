@@ -355,6 +355,9 @@ Native 2.0 on CAN A, the T2 link sits between them (`chgbus 1`; app: Advanced â†
 
 - **Version:** the firmware version comes from the repository's `VERSION` file. `status`
   shows it (`firmware 1.2.0 â€¦, partition ota_0`).
+- **Sending it fast (since 1.5.2):** during an update the app asks Android for a fast
+  Bluetooth connection and the T2 switches its WiFi off, so the radio is all Bluetooth's; a part
+  whose answer is late (15 s) is sent again, up to 3 times (the T2 doesn't write it twice).
 - **How an update works:** the app sends a new firmware over Bluetooth into the other
   flash slot. The T2 then:
   - checks it (format, checksum, SHA-256, that it is T2 link firmware) and its

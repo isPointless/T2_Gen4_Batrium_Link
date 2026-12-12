@@ -45,6 +45,7 @@ export const REQ = {
     LAYOUT_GET: 0x98, LAYOUT_PUT: 0x99, NAME: 0x9A, WIFI_GET: 0x9B, WIFI_SET: 0x9C,
 };
 export const OTA_CHUNK_MAX = 960;
+const OTA_PART_TRIES = 3;                           /* a firmware part: sent at most this often */
 export const LAYOUT_MAX = 3072, LAYOUT_CHUNK = 900, NAME_MAX = 20;
 export const WIFI_NETS = 3, WIFI_SSID_MAX = 32, WIFI_PASS_MAX = 64;
 /* WIFI flags (also BMS wifiFlags); a network's flags */
@@ -534,7 +535,8 @@ export class Gen4Link {
         this.transport = transport;
         /* firstTimeoutMs: the first request after (re)connecting is the first write, which may
          * have the system pair first (someone types the PIN): it gets that long */
-        this.options = { timeoutMs: 5000, firstTimeoutMs: 60000, autoReconnect: true, reconnectMs: 2000, ...options };
+        /* otaPartMs: the wait for a firmware part's answer before it is sent again */
+        this.options = { timeoutMs: 5000, firstTimeoutMs: 60000, autoReconnect: true, reconnectMs: 2000, otaPartMs: 15000, ...options };
         this.handlers = {};
         this.reasm = new Reassembler();
         this.frag = new Fragmenter();
@@ -701,7 +703,12 @@ export class Gen4Link {
         try {
             for (let off = 0; off < total; off += OTA_CHUNK_MAX) {
                 const data = image.subarray(off, Math.min(total, off + OTA_CHUNK_MAX));
-                await this.request({ type: REQ.OTA_DATA, offset: off, data });
+                /* a part whose answer is late or lost (the radio busy) is sent again: the device
+                 * takes a part it already has without writing it twice */
+                for (let k = 1; ; k++) {
+                    try { await this.request({ type: REQ.OTA_DATA, offset: off, data }, this.options.otaPartMs); break; }
+                    catch (e) { if (k >= OTA_PART_TRIES || !this.connected || e instanceof Gen4Error) throw e; }
+                }
                 onProgress(off + data.length, total);
             }
             /* the device checks the whole image and its signature now: give it time */

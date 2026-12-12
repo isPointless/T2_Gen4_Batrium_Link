@@ -366,6 +366,22 @@ static void test_bursts_on_a(void)
     cfg.spoof = true;
     chgctl_init(&s); tc_init(&c);
     CHECK(run_a(&s, &cfg, &c, 2200, 20000, 0, true, false, NULL) == 0, "no charger");
+    /* one lost command frame (4.4 s between two) doesn't end a burst */
+    chgctl_init(&s); tc_init(&c);
+    cfg.spoof_n = 5; cfg.spoof_tries = 5;
+    {
+        batrium_t none; memset(&none, 0, sizeof(none));
+        chgctl_out_t o;
+        can_frame_t f;
+        unsigned n5 = 0;
+        for (uint32_t t = 2200; t < 9000; t += 100) {
+            if (t == 2200 || t == 6600) { tc_encode_command(&f, 113.6f, 15.0f, 0); tc_on_frame(&c, &f, t); }   /* 4400 lost */
+            if (t % 1000 == 0) charger_status(&c, 0, 0, 0, t);
+            chgctl_tick(&s, &cfg, &none, false, &c, t, &o);
+            if (o.send_a) n5++;
+        }
+        CHECK(n5 == 5 && s.bursts == 1, "lost command frame: %u sent in %u bursts", n5, s.bursts);
+    }
     /* a burst stops at once when the Batrium says stop */
     chgctl_init(&s); tc_init(&c);
     cfg.spoof_n = 5; cfg.spoof_tries = 5;

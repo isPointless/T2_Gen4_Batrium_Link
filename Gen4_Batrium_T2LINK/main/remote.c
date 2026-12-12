@@ -467,10 +467,12 @@ static uint8_t execute(const gp_msg_t *q)
         if (st == GP_OK) ble_link_fast(s_conn, true);              /* back to normal when it ends */
         return st;
     }
-    case GP_REQ_OTA_DATA:
-        return ota_data(s_conn, q->u.ota.offset, q->u.ota.data, q->u.ota.n, s_why, sizeof(s_why));
-    case GP_REQ_OTA_END:
-        return ota_end(s_conn, s_why, sizeof(s_why));
+    case GP_REQ_OTA_DATA: case GP_REQ_OTA_END: {
+        uint8_t st = q->type == GP_REQ_OTA_DATA ? ota_data(s_conn, q->u.ota.offset, q->u.ota.data, q->u.ota.n, s_why, sizeof(s_why))
+                                                : ota_end(s_conn, s_why, sizeof(s_why));
+        if (st != GP_OK && st != GP_OK_RESTARTING && !ota_owned_by(s_conn)) ble_link_fast(s_conn, false);   /* refused: normal again */
+        return st;
+    }
     case GP_REQ_OTA_ABORT:
         if (ota_owned_by(s_conn)) { ota_abort(); ble_link_fast(s_conn, false); }
         return GP_OK;

@@ -42,7 +42,7 @@ static float spoof_v(const chgctl_cfg_t *cfg, const batrium_t *bat, const tc_cha
 {
     if (cfg->spoof_v > 0.0f) return cfg->spoof_v;
     if (can_data(bat) && (bat->have & BAT_HAVE_SHUNT)) return bat->voltage;
-    if (tc_command_alive(chg, now_ms, CHGCTL_STALE_MS) && chg->max_v > 0.0f) return chg->max_v;
+    if (tc_command_alive(chg, now_ms, CHGCTL_CMD_STALE_MS) && chg->max_v > 0.0f) return chg->max_v;
     return v;
 }
 
@@ -62,7 +62,7 @@ static bool spoof_frame(chgctl_t *s, const chgctl_cfg_t *cfg, const batrium_t *b
 static void tick_on_a(chgctl_t *s, const chgctl_cfg_t *cfg, const batrium_t *bat, const tc_charger_t *chg,
                       uint32_t now_ms, chgctl_out_t *out)
 {
-    bool bat_cmd = tc_command_alive(chg, now_ms, CHGCTL_STALE_MS);
+    bool bat_cmd = tc_command_alive(chg, now_ms, CHGCTL_CMD_STALE_MS);
     bool cmd_charge = bat_cmd && chg->control == 0 && chg->max_a > 0.0f;
     bool charger = tc_status_alive(chg, now_ms, CHGCTL_STALE_MS);
     bool charging = tc_charging(chg, now_ms, CHGCTL_STALE_MS);
@@ -128,7 +128,7 @@ void chgctl_tick(chgctl_t *s, const chgctl_cfg_t *cfg, const batrium_t *bat, boo
     bool flags = flags_fresh(bat, bat_alive);
     s->charge_flags = flags ? bat->flags[BAT_FLAG_CHARGE] : 0;
     bool flags_on = charge_on(cfg, bat, bat_alive);
-    bool bat_cmd = tc_command_alive(chg, now_ms, CHGCTL_STALE_MS);
+    bool bat_cmd = tc_command_alive(chg, now_ms, CHGCTL_CMD_STALE_MS);
     s->from_batrium = bat_cmd;
 
     bool was_on = s->on;

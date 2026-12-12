@@ -295,7 +295,7 @@ void bms_fill_msg(gp_msg_t *m)
     tc_charger_t c;
     uint32_t t = now_ms();
     bool st = bms_charger(&c);
-    m->u.bms.chg_flags = (st ? GP_CHG_STATUS : 0) | (tc_command_alive(&c, t, CHG_STALE_MS) ? GP_CHG_COMMAND : 0);
+    m->u.bms.chg_flags = (st ? GP_CHG_STATUS : 0) | (tc_command_alive(&c, t, CHG_CMD_STALE_MS) ? GP_CHG_COMMAND : 0);
     m->u.bms.chg_age_ms = c.status_frames ? t - c.t_status_ms : 0xFFFFFFFFu;
     m->u.bms.chg_v = c.out_v;
     m->u.bms.chg_a = c.out_a;
@@ -391,7 +391,7 @@ static void bms_task(void *arg)
             if (chg_present) {
                 snprintf(line, sizeof(line), "T,%" PRIu32 ",%.1fV,%.1fA,status 0x%02X,max %.1fV %.1fA,%s", t,
                          (double)c.out_v, (double)c.out_a, c.status, (double)c.max_v, (double)c.max_a,
-                         tc_command_alive(&c, t, CHG_STALE_MS) ? (c.control ? "BMS: stop" : "BMS: charge") : "no BMS command");
+                         tc_command_alive(&c, t, CHG_CMD_STALE_MS) ? (c.control ? "BMS: stop" : "BMS: charge") : "no BMS command");
                 app_out_line(line);
             }
         }

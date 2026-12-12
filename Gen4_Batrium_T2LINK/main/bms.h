@@ -11,7 +11,8 @@
 #include "tc_charger.h"
 
 #define BMS_STALE_MS 3000u      /* nothing heard for this long: not present */
-#define CHG_STALE_MS 3000u      /* the charger and the BMS's command come every 1 s */
+#define CHG_STALE_MS 3000u      /* the charger's status comes every 1 s */
+#define CHG_CMD_STALE_MS 5000u  /* the Batrium's TC command: every 2.2 s (Elcon profile) */
 
 /* Start the CAN A controller and the BMS task. base 0: detect the Batrium base address. */
 void bms_start(uint32_t kbit, uint32_t base);

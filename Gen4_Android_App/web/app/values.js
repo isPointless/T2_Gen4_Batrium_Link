@@ -128,6 +128,7 @@ const CHG_EST_INFO = 'Time to 98 %: from the battery\u2019s state of charge and 
  * GPS fix, the start of a run) the average of earlier runs (kept on the tablet) is shown,
  * marked (avg). Energy left: the Batrium's remaining Ah x voltage. */
 const EFF_GO = 0.6, EFF_STOP = 0.4, EFF_WARM = 30;                 /* m/s, m/s, s */
+const EFF_MAX_MPS = 15;                                             /* 54 km/h: faster is a GPS jump */
 function effTau() {
     const c = cfg.cards.find((x) => x.type === 'efficiency');
     return c && EFF_TAUS.includes(c.avgS) ? c.avgS : EFF_TAU_DEF;
@@ -174,6 +175,7 @@ function effTick() {
     if (!eff.moving) { eff.whkm = null; eff.run = 0; return; }        /* the next run starts afresh */
     const p = usedPower();
     if (!p || p.w <= 0 || dt <= 0 || dt > 5) return;
+    if (mps > EFF_MAX_MPS || p.w > 200000) return;                  /* a GPS jump or a bad reading: not logged */
     eff.run += dt;
     const whkm = p.w / mps / 3.6, a = Math.min(1, dt / Math.min(effTau(), eff.run));
     eff.whkm = eff.whkm === null ? whkm : eff.whkm + a * (whkm - eff.whkm);

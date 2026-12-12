@@ -67,7 +67,9 @@ extern "C" {
 #define CHGCTL_SPOOF_MAX_MS   60000u
 #define CHGCTL_SPOOF_PAUSE_MS 60000u
 #define CHGCTL_CMD_MS         1000u     /* command (and spoof) period */
-#define CHGCTL_STALE_MS       3000u     /* Batrium data / its TC command older than this: gone */
+#define CHGCTL_STALE_MS       3000u     /* Batrium data / the charger's status older than this: gone */
+#define CHGCTL_CMD_STALE_MS   5000u     /* the Batrium's TC command: every 2.2 s in its Elcon profile,
+                                           so one lost frame doesn't make it "gone" */
 #define CHGCTL_CHG_GONE_MS    10000u    /* no charger status for this long: no more commands while stopped */
 
 typedef struct {

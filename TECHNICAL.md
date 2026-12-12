@@ -106,38 +106,34 @@ Kept locally in `private/` (gitignored as a whole):
 The Gen4 fault texts (`shared/components/gen4core/gen4_faults_table.c`, generated from
 the fault list by `shared/tools/gen_fault_table.py`) are part of the repository.
 
-## Status (2026-12-06, version 1.3.0)
+## Status (2026-12-12, version 1.5.0)
 
-**Verified on hardware:**
-- **CAN B, with the Gen4 simulator on a CANable:** nodes 2 and 3 identified, each on its
-  own SDO server; polling, fault list, EMCY set / clear, node offline / online.
-- **CAN A:** the MCP2518FD (40 MHz) receives at 500 kbit/s. The Batrium Native 2.0
-  simulator (base detection, all values) and the TC charger simulator are decoded on the
-  same bus.
-- **Firmware update over BLE from the tablet** (app 1.2.0).
-- **Firmware 1.3.0** runs (flashed over USB); app 1.3.0 is installed on the tablet and
-  starts. Its screens were checked in a browser (`#demo`, `#demo-charging`).
-- **PDOs** (simulator on CAN B, TPDO1 every 50 ms): set-ups read when the controllers come
-  online; speed, voltage and current taken from the PDOs, the rest polled.
-- **Bluetooth PIN 654321:** the tablet paired by itself (the app answers Android's PIN
-  request), no dialog.
-- **Write whitelist:** host tests (refused writes, frame guard); the console's write and
-  login commands are gone.
+**Verified on the boat (2026-12-12):**
+- **Gen4s on CAN B:** both thrusters identified and polled.
+- **Batrium Native 2.0 on CAN A:** standard IDs at base 10, all values (106 V, 77 %, cells,
+  temperatures); in the Elcon profile (250 kbit/s) only its TC command 0x1806E5F4, every
+  2.2 s (charge 113.6 V 15 A; stop = 0 A, control 1); it answers no remote requests.
+- **Spoof:** in the Elcon profile the made-up charger status closes the "remote charger
+  running" relay; in Native 2.0 the Batrium ignores it.
+- **WiFi:** joined the WatchMon's own network; SoC, V, A (− while the thrusters ran, −7 A
+  burst), Ah, cells, temperatures and states decoded from its broadcasts.
+
+**Verified at home (bench, 2026-12-12):** WiFi against a WatchMon simulator (the boat's
+recorded packets) on the home network with the tablet connected: about 5-7 % of the
+broadcasts lost at a 50 ms BLE interval; a broken connection back with data in 7.5 s; the
+WiFi networks set from the app; the battery card's grey / "--" without data; the route
+planner's battery usage.
 
 **Not verified yet:**
-- **Against the simulators:** the display settings with Save on the T2 link, adding and
-  removing controllers, the charger card with a real charger.
-- **Sleep:** charger check, Bluetooth staying off on a charger check, the 5 min after
-  power-up, quiet mode (all need the T2 without USB).
-- **PIN pairing in the full (device-owner) kiosk**, and from the website version.
-- **GPS speed** on the boat; the website version over Web Bluetooth; the browser flasher
-  and the Pages workflow (they run on GitHub).
-- **Kiosk:** the full device-owner kiosk, app self-update from a GitHub release.
-- **The boat:** real thrusters, Batrium and charger.
+- **The spoof bursts** with shore power and the Batrium commanding charge (Elcon set-up).
+- **The WatchMon on the boat's router** (RUT956; its client isolation must be off).
+- **Course up from the compass**, and the direction bars from torque.
+- **Sleep and the charger check** on the boat (without USB).
 
 **Tests:**
-- host tests: core 399, bus load 14, Batrium + charger 57, protocol 423 checks;
-- JavaScript client: 1683 checks;
+- host tests: core 422, bus load 14, Batrium 68, charger control 2401, Victron 8,
+  protocol 479 checks;
+- JavaScript client: 1720 checks;
 - all pass, and both builds are clean.
 
 ```

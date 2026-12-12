@@ -244,8 +244,14 @@ static bool start(void)
         if (e == ESP_OK && !wifi_up) {
             step = "driver";
             wifi_init_config_t ic = WIFI_INIT_CONFIG_DEFAULT();
+            ic.nvs_enable = 0;                       /* the driver keeps no copy of SSID / password in flash */
             e = esp_wifi_init(&ic);
-            if (e == ESP_OK) e = esp_wifi_set_storage(WIFI_STORAGE_RAM); /* the driver keeps no copy in flash */
+            if (e == ESP_OK) e = esp_wifi_set_storage(WIFI_STORAGE_RAM);
+            nvs_handle_t h;                          /* and a copy from before 1.5.0's release builds: gone */
+            if (e == ESP_OK && nvs_open("nvs.net80211", NVS_READWRITE, &h) == ESP_OK) {
+                if (nvs_erase_all(h) == ESP_OK) (void)nvs_commit(h);
+                nvs_close(h);
+            }
             wifi_up = e == ESP_OK;
         }
         if (e == ESP_OK && !handlers_up) {

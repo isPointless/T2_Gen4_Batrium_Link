@@ -243,9 +243,10 @@ CAN A carries the Elcon profile:
   The passwords stay on the T2 link: nothing sends them back.
 - **When:** setting `wifi` on, and thruster traffic, the TC charger or an app connected (and a
   minute after). Not on a charger check that hears nothing. Off before deep sleep.
-- **What:** only what Native 2.0 has: SoC, pack V and A, cells min / max / avg, temperatures,
-  cells in bypass, Ah, the charge / discharge / heat / cool states (messages 0x5732, 0x3E33,
-  0x3F34 of WatchMon firmware 3588; see `batrium.h`). `wifi pkts` lists every type heard,
+- **What:** only what Native 2.0 has: SoC (0.01 %), pack V and A (about 3 times a second),
+  cells min / max / avg, temperatures, cells in bypass, Ah, the charge / discharge / heat / cool
+  states (messages 0x3F34 shunt, 0x3E33 cell stats, 0x5732 discovery; layouts from Batrium's own
+  listener, github.com/Batrium/WatchMonUdpListener; see `batrium.h`). `wifi pkts` lists every type heard,
   `wifi pkt <type>` shows one in hex.
 - **Locked down:** a WiFi client that only receives. One UDP socket, never sent from; packets
   only from its own subnet, and once a WatchMon packet decoded, only from that device. No TCP,

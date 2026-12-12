@@ -175,17 +175,26 @@ bool batrium_on_udp(batrium_t *b, const uint8_t *p, size_t n, uint32_t now_ms)
         b->cell_avg_mv = u16(p + 28);
         b->temp_avg = (int16_t)(p[30] - 40);
         b->bypass_initial = p[31]; b->bypass_final = p[32]; b->bypass = p[33];
-        b->have |= BAT_HAVE_CELLS | BAT_HAVE_TEMPS | BAT_HAVE_BYPASS;      /* V, A: from 0x5732 */
+        b->have |= BAT_HAVE_CELLS | BAT_HAVE_TEMPS | BAT_HAVE_BYPASS;      /* V, A: from 0x3F34 */
+        b->t_udp_rapid_ms = now_ms ? now_ms : 1;
         b->have2 |= BAT_HAVE2_CELL_AVG | BAT_HAVE2_TEMP_AVG;
         break;
     case BAT_UDP_FAST_V4: {
         if (n < 34) return false;
-        float to_full = f32(p + 26), to_empty = f32(p + 30);
-        /* floats from the network: a packet with NaN, infinity or an impossible size is dropped */
+        float ma = f32(p + 14), to_full = f32(p + 26), to_empty = f32(p + 30);
+        int16_t soc = i16(p + 22);
+        /* floats from the network: a packet with NaN, infinity or an impossible value is dropped */
+        if (!(ma > -2e6f && ma < 2e6f)) return false;               /* +-2000 A */
         if (!(to_full >= 0.0f && to_empty >= 0.0f && to_full + to_empty < 1e7f)) return false;
+        if (soc < -500 || soc > 10500) return false;               /* -5..105 % (the Batrium allows 102 %) */
+        b->voltage = (float)u16(p + 12) * 0.01f;
+        b->current = ma / 1000.0f;
+        b->soc = (float)soc * 0.01f;
         b->remaining_ah = to_empty / 1000.0f;
         b->nominal_ah = (to_full + to_empty) / 1000.0f;
+        b->have |= BAT_HAVE_SHUNT | BAT_HAVE_STATE;
         b->have2 |= BAT_HAVE2_CAPACITY;
+        b->t_udp_fast_ms = now_ms ? now_ms : 1;
         break;
     }
     case BAT_UDP_DISCO: {
@@ -194,13 +203,18 @@ bool batrium_on_udp(batrium_t *b, const uint8_t *p, size_t n, uint32_t now_ms)
         if (!(ma > -2e6f && ma < 2e6f)) return false;               /* NaN, infinity, beyond +-2000 A: dropped */
         if (p[41] > 220) return false;      /* SoC above 105 % (the Batrium allows up to 102 % for calibration): not a WatchMon's */
         b->fw_version = u16(p + 16); b->hw_version = u16(p + 18);
-        b->cell_min_mv = u16(p + 31); b->cell_max_mv = u16(p + 33); b->cell_avg_mv = u16(p + 35);
-        b->temp_min = (int16_t)(p[37] - 40);
-        b->soc = (float)p[41] * 0.5f - 5.0f;
-        b->voltage = (float)u16(p + 42) * 0.01f;
-        b->current = ma / 1000.0f;
-        b->have |= BAT_HAVE_CELLS | BAT_HAVE_SHUNT | BAT_HAVE_STATE;
-        b->have2 |= BAT_HAVE2_CELL_AVG;
+        if (!b->t_udp_rapid_ms || now_ms - b->t_udp_rapid_ms >= BAT_UDP_FAST_FRESH_MS) {  /* 0x3E33 missing: from here */
+            b->cell_min_mv = u16(p + 31); b->cell_max_mv = u16(p + 33); b->cell_avg_mv = u16(p + 35);
+            b->temp_min = (int16_t)(p[37] - 40);
+            b->have |= BAT_HAVE_CELLS;
+            b->have2 |= BAT_HAVE2_CELL_AVG;
+        }
+        if (!b->t_udp_fast_ms || now_ms - b->t_udp_fast_ms >= BAT_UDP_FAST_FRESH_MS) {   /* 0x3F34 missing: from here */
+            b->soc = (float)p[41] * 0.5f - 5.0f;
+            b->voltage = (float)u16(p + 42) * 0.01f;
+            b->current = ma / 1000.0f;
+            b->have |= BAT_HAVE_SHUNT | BAT_HAVE_STATE;
+        }
         b->flags[BAT_FLAG_CRITICAL] = p[26] ? BAT_F_ON : 0;
         b->flags[BAT_FLAG_CHARGE] = power_rate(p[27]);
         b->flags[BAT_FLAG_DISCHARGE] = power_rate(p[28]);

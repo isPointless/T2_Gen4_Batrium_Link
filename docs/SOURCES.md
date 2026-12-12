@@ -8,7 +8,7 @@ Every document the code relies on, and what it was used for.
 |---|---|---|
 | `watchmon-native2-canbus-messaging---v1.0.pdf` | Batrium WatchMon "Canbus Native 2.0 messages", v1.0 (6/07/2018) | `shared/components/batrium`: the Native 2.0 protocol (base address + 0..7, message rates used for the base detection) |
 | `watchmon-canbus-messaging---v1.4.pdf` | Batrium WatchMon "Canbus messages", v1.4 (25/03/2016) | the older protocol with fixed identifiers (0x0011xx00, 0x0014xx00); decoded up to 1.3.8, removed since |
-| `watchmon-wifi-udp-protocol-v0.5.pdf` | Batrium WatchMon "Wifi UDP protocol", v0.5 (23/04/2017, software 1.0.24) | `shared/components/batrium`: the WiFi broadcasts (port 18542, message layout); the boat's WatchMon (firmware 3588) sends newer type numbers, see `batrium.h` |
+| `watchmon-wifi-udp-protocol-v0.5.pdf` | Batrium WatchMon "Wifi UDP protocol", v0.5 (23/04/2017, software 1.0.24) | `shared/components/batrium`: the WiFi broadcasts (port 18542, packet header); the boat's WatchMon (firmware 3588) sends newer message versions |
 | `HK-M-series-3-3kw-TC-charger-VER-A.pdf` | TC (Tiecheng) HK-M series 3.3 kW charger | `shared/components/batrium/tc_charger.c`: CAN protocol 1000 (0x1806E5F4 / 0x18FF50E5), bit rates |
 | `T-2Can-Fd_V1.0.pdf` | LilyGO T-2Can FD schematic | MCP2518FD with a 40 MHz crystal on "CAN A" (SPI, INT on GPIO8), TWAI on GPIO7/6 to "CAN B", isolated transceivers always powered |
 | `T-2Can_V1.0-Sch.pdf` | LilyGO T-2Can (older) schematic | MCP2515 with a 16 MHz crystal on "CAN A" (the driver supports both) |
@@ -19,6 +19,7 @@ Every document the code relies on, and what it was used for.
 
 | Source | Used for |
 |---|---|
+| Batrium's WatchMonUdpListener (github.com/Batrium/WatchMonUdpListener, 2026-05) | `shared/components/batrium`: the layouts of the WiFi messages 0x5732, 0x3E33, 0x3F34 the boat's WatchMon sends |
 | Microchip MCP2517FD / MCP2518FD datasheets | `spican.c`, MCP251xFD part: SPI instructions, C1CON / C1NBTCFG / FIFO / filter registers, sleep and wake-up |
 | ESP-IDF documentation (TWAI, OTA, deep sleep) | `can_twai.c`, `ota.c`, `power.c` |
 | LilyGO `T-2Can-main/libraries/arduino-mcp2515` | MCP2515 bit-timing values for a 16 MHz crystal |

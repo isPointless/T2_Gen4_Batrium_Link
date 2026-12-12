@@ -123,7 +123,7 @@ static void test_udp(void)
     p[42] = 0x8A; p[43] = 0x29;                                                        /* 106.34 V */
     put_f32(p + 44, 3200.0f);                                                          /* +3.2 A */
     CHECK(!batrium_on_udp(&b, p, 47, 30), "short disco taken");
-    CHECK(batrium_on_udp(&b, p, 50, 30), "disco");
+    CHECK(batrium_on_udp(&b, p, 50, 10 + BAT_UDP_FAST_FRESH_MS), "disco");     /* 0x3E33 gone stale: its cells from here */
     CHECK(b.fw_version == 0x18 && b.hw_version == 400, "versions");
     CHECK(b.cell_min_mv == 3304 && b.cell_max_mv == 3314 && b.cell_avg_mv == 3309 && b.temp_min == 1, "disco cells");
     CHECK(NEAR(b.soc, 80.0f) && NEAR(b.voltage, 106.34f) && NEAR(b.current, 3.2f), "disco SoC %g, %g V %g A", (double)b.soc,
@@ -168,7 +168,8 @@ static void test_udp(void)
         batrium_init(&b, 0);
         CHECK(batrium_on_udp(&b, disco, 50, 100) && batrium_on_udp(&b, rapid, 48, 110) && batrium_on_udp(&b, fast4, 50, 120),
               "boat: all three decoded");
-        CHECK(NEAR(b.soc, 77.0f) && NEAR(b.voltage, 106.39f) && fabsf(b.current + 0.0414f) < 0.001f, "boat: %g %% %g V %g A",
+        /* V, A and SoC from 0x3F34 (0.01 %), as Batrium's listener reads it */
+        CHECK(NEAR(b.soc, 77.23f) && NEAR(b.voltage, 106.39f) && fabsf(b.current + 0.0414f) < 0.001f, "boat: %g %% %g V %g A",
               (double)b.soc, (double)b.voltage, (double)b.current);
         CHECK(b.cell_min_mv == 3305 && b.cell_max_mv == 3320 && b.cell_avg_mv == 3312 && b.cell_min_no == 18 &&
               b.cell_max_no == 13, "boat: cells");
@@ -178,6 +179,17 @@ static void test_udp(void)
         CHECK(fabsf(b.remaining_ah - 216.26f) < 0.05f && fabsf(b.nominal_ah - 280.0f) < 0.1f, "boat: %g / %g Ah",
               (double)b.remaining_ah, (double)b.nominal_ah);
         CHECK(b.fw_version == 3588 && b.hw_version == 3590 && b.udp_system == 0x0829, "boat: versions, system");
+        CHECK(batrium_on_udp(&b, disco, 50, 1000) && NEAR(b.soc, 77.23f), "0x5732's 0.5 %% SoC over a fresh 0x3F34: %g", (double)b.soc);
+        CHECK(batrium_on_udp(&b, disco, 50, 120 + BAT_UDP_FAST_FRESH_MS) && NEAR(b.soc, 77.0f), "0x5732 not the fallback: %g", (double)b.soc);
+        {
+            uint8_t q[50]; memcpy(q, fast4, 50);
+            q[14] = 0; q[15] = 0; q[16] = 0xC0; q[17] = 0x7F;               /* NaN current */
+            CHECK(!batrium_on_udp(&b, q, 50, 9000), "0x3F34 with NaN current taken");
+            memcpy(q, fast4, 50); q[22] = 0x11; q[23] = 0x29;              /* 10513: 105.13 % */
+            CHECK(!batrium_on_udp(&b, q, 50, 9000), "0x3F34 SoC 105.13 %% taken");
+            memcpy(q, fast4, 50); q[22] = 0xD8; q[23] = 0x27;              /* 10200: 102 %, the Batrium's top */
+            CHECK(batrium_on_udp(&b, q, 50, 9000) && NEAR(b.soc, 102.0f), "0x3F34 SoC 102 %% refused");
+        }
     }
     /* the source switches: Native 2.0 on CAN wins while fresh, WiFi again once CAN is quiet */
     {

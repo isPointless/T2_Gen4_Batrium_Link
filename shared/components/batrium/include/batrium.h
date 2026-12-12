@@ -70,6 +70,8 @@ typedef struct {
     uint8_t  have, have2;       /* BAT_HAVE_*, BAT_HAVE2_* */
     uint32_t t_last_ms;         /* last decoded frame */
     uint32_t t_can_ms;          /* last Native 2.0 frame (CAN wins over WiFi while fresh) */
+    uint32_t t_udp_fast_ms;     /* last 0x3F34 (WiFi): its V, A and SoC win over 0x5732's */
+    uint32_t t_udp_rapid_ms;    /* last 0x3E33: its cells and temperatures win over 0x5732's */
     uint32_t frames;
 
     uint16_t hw_version, fw_version;   /* Native 2.0; e.g. 400 = 4.00 */
@@ -101,6 +103,8 @@ typedef struct {
 
 #define BAT_DETECT_SETTLE_MS 500u
 #define BAT_CAN_FRESH_MS     3000u   /* Native 2.0 on CAN this recent: WiFi packets aren't taken */
+#define BAT_UDP_FAST_FRESH_MS 3000u  /* 0x3F34 / 0x3E33 this recent: their values, not 0x5732's
+                                        (two sources of one value would flicker between them) */
 #define BAT_KEY_STD          0x20000000u   /* above any 29-bit ID */
 /* The base address tried first (the boat's WatchMon: base, remote and group address 10):
  * taken once its pattern has held for BAT_PREF_SETTLE_MS (one 100 ms cycle and a bit),
@@ -113,18 +117,20 @@ typedef struct {
  * (uint16 little-endian, bytes 1-2: 0x5732 is sent 32 57), ',' (0x2C), system ID (uint16),
  * hub ID (uint16), then the fields at the offsets the document gives (from the start of
  * the packet). Only what Native 2.0 carries is decoded:
- *   0x5732  system discovery       1.55 s  states (critical OK, charge / discharge rate: 0 off,
- *                                          2 limited, 4 normal, heat, cool), versions, cells min /
- *                                          max / avg mV, lowest temp, SoC (0.5 %, -5 %), shunt
- *                                          V (0.01 V), A (float, mA)
- *   0x3E33  combined status rapid  0.3 s   (0x3E5A in the document; same 48 bytes) cell
- *                                          numbers, temps min / max / avg, cells in bypass. Its
- *                                          shunt V / A (bytes 40-47) are zero on the boat's
- *                                          WatchMon (firmware 3588): V and A from 0x5732 only.
- *   0x3F34  combined status fast,  0.7 s   not documented (the boat's WatchMon, 50 bytes):
- *           version 4                      only mAh to full / to empty (floats, bytes 26 / 30),
- *                                          found on the boat (2026-12): 63.7 + 216.3 Ah = the
- *                                          280 Ah pack, 216.3 / 280 = its SoC 77 %.
+ *   0x5732  system discovery       2 s     states (critical OK, charge / discharge rate: 0 off,
+ *           (version 2)                    2 limited, 4 normal, heat, cool), versions, cells min /
+ *                                          max / avg mV, lowest temp (only while 0x3E33 is
+ *                                          missing), SoC (0.5 %, -5 %), shunt V (0.01 V), A (float,
+ *                                          mA) (only while 0x3F34 is missing: BAT_UDP_FAST_FRESH_MS)
+ *   0x3E33  combined status rapid  0.3 s   cell numbers, temps min / max / avg, cells in bypass
+ *           (cell stats, version 3)        (bytes 38-47: bypass session Ah, not read)
+ *   0x3F34  combined status fast   0.3 s   shunt V (0.01 V, byte 12), A (float, mA, 14), SoC
+ *           (shunt, version 4)             (int16, 0.01 %, 22), mAh to full / to empty (floats,
+ *                                          26 / 30)
+ * The type is the message byte and its version byte ("3" = 0x33): the layouts above are from
+ * Batrium's own listener (github.com/Batrium/WatchMonUdpListener, payload/Msg_5732, _3e33,
+ * _3f34), checked against the boat's WatchMon (firmware 3588) on 2026-12-12. Another version
+ * of a message isn't decoded (its layout may differ): "wifi pkts" shows what arrives.
  * The rest (cells one by one, set-ups, sessions, the document's older 0x3E5A / 0x3F33; ~15
  * more types) is not decoded. Used while the CAN bus gives no Batrium data (Elcon profile
  * there): Native 2.0 on CAN wins while it is fresh (BAT_CAN_FRESH_MS); a switch of source

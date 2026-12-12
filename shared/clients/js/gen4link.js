@@ -12,7 +12,8 @@
  * A transport moves fragments. WebBluetoothTransport is included; a native app's
  * BLE plugin only needs an object with:
  *   open(onFragment(Uint8Array), onClose())  -> Promise   (also again after a lost connection)
- *   write(fragment: Uint8Array)              -> Promise   (write with response)
+ *   write(fragment: Uint8Array, fast)        -> Promise   (write with response; fast: may be without,
+ *                                                         for a firmware update's parts)
  *   close()                                  -> Promise
  *
  *   import { Gen4Link, WebBluetoothTransport } from './gen4link.js';
@@ -498,8 +499,9 @@ export class WebBluetoothTransport {
         this.evt.addEventListener('characteristicvaluechanged', this.onValue);   /* one listener, however often opened */
         await this.evt.startNotifications();
     }
-    async write(frag) {
-        if (this.req.writeValueWithResponse) await this.req.writeValueWithResponse(frag);
+    async write(frag, fast) {
+        if (fast && this.req.writeValueWithoutResponse) await this.req.writeValueWithoutResponse(frag);
+        else if (this.req.writeValueWithResponse) await this.req.writeValueWithResponse(frag);
         else await this.req.writeValue(frag);
     }
     async close() { if (this.device.gatt.connected) this.device.gatt.disconnect(); }
@@ -629,7 +631,9 @@ export class Gen4Link {
 
     /* ---- requests: one at a time, answered by RESULT with the same id ---- */
 
-    request(fields, timeoutMs = this.options.timeoutMs) {
+    /* fast: the fragments may go without response (firmware parts: the device answers the whole
+     * part, and checks the whole image before using it) */
+    request(fields, timeoutMs = this.options.timeoutMs, fast = false) {
         const run = () => new Promise((resolve, reject) => {
             if (!this.connected) { reject(new Error('not connected')); return; }
             this.reqId = (this.reqId + 1) & 0xFF;
@@ -640,7 +644,7 @@ export class Gen4Link {
             }, timeoutMs);
             this.pending = { id, resolve, reject, timer };
             const max = this.transport.maxWrite || 20;
-            (async () => { for (const f of this.frag.split(bytes, max)) await this.transport.write(f); })()
+            (async () => { for (const f of this.frag.split(bytes, max)) await this.transport.write(f, fast); })()
                 .catch((e) => { clearTimeout(timer); this.pending = null; reject(e); });
         });
         const p = this.queue.then(run, run);
@@ -706,7 +710,7 @@ export class Gen4Link {
                 /* a part whose answer is late or lost (the radio busy) is sent again: the device
                  * takes a part it already has without writing it twice */
                 for (let k = 1; ; k++) {
-                    try { await this.request({ type: REQ.OTA_DATA, offset: off, data }, this.options.otaPartMs); break; }
+                    try { await this.request({ type: REQ.OTA_DATA, offset: off, data }, this.options.otaPartMs, true); break; }
                     catch (e) { if (k >= OTA_PART_TRIES || !this.connected || e instanceof Gen4Error) throw e; }
                 }
                 onProgress(off + data.length, total);

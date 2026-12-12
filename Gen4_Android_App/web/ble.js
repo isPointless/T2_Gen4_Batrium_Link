@@ -38,11 +38,13 @@ class AndroidTransport {
         });
     }
 
-    write(frag) {
+    /* fast: without response (a firmware update's parts; see BleBridge.writeFast) */
+    write(frag, fast) {
         return new Promise((resolve, reject) => {
             const id = (this.wid = (this.wid + 1) & 0x7FFFFFFF);
             this.writes.set(id, { resolve, reject });
-            Native.write(id, b64encode(frag));
+            if (fast && Native.writeFast) Native.writeFast(id, b64encode(frag));
+            else Native.write(id, b64encode(frag));
         });
     }
 

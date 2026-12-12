@@ -305,8 +305,11 @@ is overwritten from the first OTA_DATA on.
 **Falling back:** a new firmware that doesn't confirm itself (it does so after running
 30 s) is replaced by the previous one at the next start.
 
-**Speed:** with acknowledged writes and a 247-byte MTU, about 5 kB/s, so a ~680 kB image
-takes about 2½ minutes. `gen4link.js`: `updateFirmware(bytes, onProgress)`.
+**Speed:** the fragments of an `OTA_DATA` may go as writes without response (since 1.5.3);
+its `RESULT` acknowledges the whole part, and a part without one is sent again (the device takes
+a part it already has without writing it twice). With a 15 ms connection interval and a
+247-byte MTU: about 12 kB/s, a 1.25 MB image in 100 s (measured; with a response to every
+fragment about 5 kB/s). `gen4link.js`: `updateFirmware(bytes, onProgress)`.
 
 
 ## BMS message: the 12 V charger block (since 1.3.2)

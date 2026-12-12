@@ -293,10 +293,20 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
      *  (status 201 on Android 13+), and a write can fail at the GATT level: both are
      *  retried a few times before the page hears of a failure. */
     @JavascriptInterface
-    fun write(id: Int, b64: String) = main.post {
+    fun write(id: Int, b64: String) = send(id, b64, false)
+
+    /** Write without response: a firmware update's parts. The link layer still checks and resends
+     *  every packet; the T2 answers each whole part, and checks the whole image (SHA-256,
+     *  signature) before it uses it. Android still reports when it took the packet (flow control). */
+    @JavascriptInterface
+    fun writeFast(id: Int, b64: String) = send(id, b64, true)
+
+    private var pendingFast = false
+    private fun send(id: Int, b64: String, fast: Boolean) = main.post {
         if (gatt == null || reqChar == null || state != "open") { call("onWrite", "$id, false, -1"); return@post }
         pendingWrite = id
         pendingData = Base64.decode(b64, Base64.NO_WRAP)
+        pendingFast = fast
         tries = 0
         attempt()
     }
@@ -308,12 +318,13 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
         val id = pendingWrite
         if (g == null || c == null || data == null || id < 0) return
         tries++
+        val type = if (pendingFast) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         val code = if (Build.VERSION.SDK_INT >= 33) {
-            g.writeCharacteristic(c, data, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+            g.writeCharacteristic(c, data, type)
         } else {
             @Suppress("DEPRECATION")
             run {
-                c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                c.writeType = type
                 c.value = data
                 if (g.writeCharacteristic(c)) BluetoothGatt.GATT_SUCCESS else 201
             }

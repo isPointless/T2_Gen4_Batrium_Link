@@ -167,7 +167,8 @@ class SimDevice {
     open(onFragment, onClose) { this.toClient = onFragment; this.onClose = onClose; return Promise.resolve(); }
     close() { return Promise.resolve(); }
     send(m) { for (const f of this.frag.split(encode(m), this.mtuPayload + 1)) this.toClient(f); }
-    async write(f) {
+    async write(f, fast) {
+        if (fast) this.fastWrites = (this.fastWrites || 0) + 1;
         const msg = this.reasm.feed(f);
         if (!msg) return;
         const q = decode(msg);
@@ -286,6 +287,9 @@ class SimDevice {
         const parts = dev.requests.slice(before).filter((q) => q.type === REQ.OTA_DATA).length;
         check(r.status === STATUS.OK_RESTARTING && dev.ota.every((x, i) => x === img[i]), 'update with a lost answer completes');
         check(parts === Math.ceil(5000 / 960) + 1, 'the part with the lost answer sent once more: ' + parts + ' parts');
+        check(dev.fastWrites > 0, 'firmware parts written without response');
+        const fw0 = dev.fastWrites; await link.refreshSettings();
+        check(dev.fastWrites === fw0, 'other requests with response');
         link.options.otaPartMs = 15000;
     }
 

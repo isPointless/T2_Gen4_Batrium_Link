@@ -209,7 +209,9 @@ void bms_ids_reset(void)
 
 /* ---------------------------------------------------------- 12 V charger (Victron) */
 
-#define VIC_STALE_MS 10000
+/* a reading counts for 30 s: a 12 V charger's state changes slowly, and the light scan (when
+ * the thrusters' bus is busy) can miss a charger that advertises once a second for a while */
+#define VIC_STALE_MS 30000
 static uint8_t       s_vic_key[16];
 static victron_ac_t  s_vic;
 static uint32_t      s_vic_t, s_vic_n;
@@ -235,14 +237,16 @@ static void on_mfg(const uint8_t *d, size_t n)            /* NimBLE host task */
     portEXIT_CRITICAL(&s_vic_mux);
 }
 
-void bms_victron_tick(bool ble_up)
+static volatile bool s_calm;                            /* charging, thrusters' bus quiet */
+
+void bms_victron_tick(bool want, bool calm)
 {
-    static bool scanning;
-    tc_charger_t c;
-    bool want = ble_up && vic_key_set() && bms_charger(&c);
-    if (want == scanning) return;
-    scanning = want;
-    ble_link_scan(want, on_mfg);
+    static ble_scan_mode_t last = BLE_SCAN_OFF;
+    s_calm = want && calm;
+    ble_scan_mode_t m = !want || !vic_key_set() ? BLE_SCAN_OFF : calm ? BLE_SCAN_BURST : BLE_SCAN_LIGHT;
+    if (m == last) return;                              /* BLE only touched on a change (it may not run) */
+    last = m;
+    ble_link_scan(m, on_mfg);
 }
 
 bool bms_victron(victron_ac_t *out, uint32_t *age_ms)
@@ -368,9 +372,10 @@ static void bms_task(void *arg)
         tc_charger_t c;
         bool chg_present = bms_charger(&c);
         bool present = bat_present || chg_present;     /* something to report */
-        /* to clients: at most 2 per second when something changed, and every 2 s anyway (the
-         * thrusters' values go first on the radio; the battery changes slowly) */
-        if ((dirty && t - t_push >= 500) || t - t_last_push >= 2000 || present != was_present) {
+        /* to clients: at most 2 per second when something changed (once a second while charging
+         * with the thrusters' bus quiet: the radio listens for the 12 V charger then), and every
+         * 2 s anyway (the thrusters' values go first on the radio; the battery changes slowly) */
+        if ((dirty && t - t_push >= (s_calm ? 1000u : 500u)) || t - t_last_push >= 2000 || present != was_present) {
             static gp_msg_t m;
             bms_fill_msg(&m);
             remote_push(GP_SUB_BMS, &m);

@@ -19,6 +19,7 @@ function render() {
     if (screen === 'home') renderHome();
     else if (screen === 'node') renderNode();
     else if (screen === 'battery') renderBattery();
+    else if (screen === 'eff') renderEff();
     else if (screen === 'settings') renderSettings();
     else if (screen === 'map') renderMap();
 }

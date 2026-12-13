@@ -659,9 +659,11 @@ its cards or tap **BOAT** to go back.
   stretch, each with **Show**. Depth and width are known for few waterways (OpenStreetMap: in
   the Dutch network about 5 % have a depth): "unknown" is the usual answer.
 - **Battery usage** (since 1.5.0): each route shows "≈ n % battery usage", and the chosen one the
-  energy (kWh) and the charge left on arrival (a warning below 20 %). From the energy per
-  distance logged on the tablet (the efficiency card's log): at the planning speed's own
-  2 km/h band once it has 5 km of runs, else over all speeds. The battery's size: the
+  energy (kWh) and the charge left on arrival (a warning below 20 %). From "recent" (the
+  efficiency details): the steady energy per distance at the planning speed (its 1 km/h band
+  with 1 km, else between the nearest such bands), times the recent trips' stop-and-go (all
+  they used against what their distance takes at steady speeds: shown as "with n % for
+  speeding up and slowing down"); without that, recent's overall figure. The battery's size: the
   Batrium's capacity × voltage (without it 32 × 3.2 V × 280 Ah). The log starts with a known
   trip of the Panta Rhei (42.6 km for 35 %: 236 Wh/km), weighted as 5 km, so real runs take over quickly.
 - **Bridges:** the network has every bridge over the water from OpenStreetMap (in
@@ -858,9 +860,70 @@ controller's fault list.
   (kept on the tablet), marked **(avg)**; the card is green only while it shows the current
   run, grey for the average. Hidden while charging, unless its "While charging" is set to
   Shown.
+- **Efficiency details** (tap the efficiency card). The list on the right chooses what the
+  graphs show: **Recent** or one trip.
+  - **Recent** is what the boat uses lately: per 1 km/h speed band from the last 10 trips
+    (a band they cover less than 1 km: the all-time log); overall the last 10 trips'
+    total (without trips yet: the all-time log with its first figure). The efficiency card's
+    (avg) figure, its range and the route planner's battery usage use it too, so a change
+    (growth on the hull) shows instead of being averaged away.
+  - **Energy vs recent** (a %): the energy used against what recent needs at the same speeds
+    (each part of the way at its own speed: going faster costs more per km, that is not
+    counted against it). 100 % = as recent, 112 % = 12 % more energy, 95 % = 5 % less. The
+    tile (and a field for the efficiency card on the boat screen): the last 10 minutes of the
+    trip on (from 300 m, with 70 % of it at speeds recent knows);
+  - **steady**: every figure per speed (the bars, recent, energy vs recent, at the time)
+    counts only the steady parts of a trip: 15 s points where the speed varied less than
+    1.25 km/h and the power less than 20 % (at least 300 W), and that are not a step away
+    from the 15 s before (the same limits between their averages; not after a stop): a
+    change right at the boundary of two points is caught too. Speeding up and slowing down
+    (stop-and-go in a busy canal) would otherwise make a busy trip look like a worse boat.
+    The energy itself is all counted: the trip's total and Wh/km, the % of the battery, the
+    card's figure and range, and the route planner (its stop-and-go). The chosen trip shows
+    its steady share ("steady: 64 % of the way"); its graph draws the rest in grey;
+  - tiles: now, recent, energy vs recent (10 min), the distance logged;
+  - **energy by speed**: a bar per 1 km/h, energy per distance or mean power (the switch);
+    the axis covers the speeds with data. Recent: its bars (faint: less than 1 km). A trip:
+    that trip's bars, a white line on each at recent now, and grey bars (recent) at speeds
+    the trip didn't do. A dashed line at the boat's speed; tap a bar for its figures (with a
+    trip: also its % of recent now). The mean power is energy over the time in the band
+    (logs from before 1.5.4: energy per distance x the band's middle);
+  - **trips**: a trip runs from moving off until 10 minutes stopped (a lock or a bridge
+    stays in it), kept from 1 km and 2 minutes of moving: date and time, moving time,
+    distance, mean speed, energy per distance and its energy vs recent now. Recent moves
+    (it is the last 10 trips): an old trip at 92 % used 8 % less than the boat does now.
+    The chosen trip also shows **at the time**: against recent as it was when the trip
+    ended (was the trip itself unusual then). The last 40 trips keep their points; older
+    ones (up to 500) keep their figures per speed band (their bars and % stay, not their
+    graph over time). The trip on is at the top (it carries on after a restart of the app);
+  - **over time**: Recent: every trip as a dot, its energy vs recent now by date (the dashed
+    line: 100 %); tap a dot (also its figure at the time). A trip: speed, power or energy
+    per distance (the buttons), a point per 15 s of moving (the mean); gaps where it stood
+    still or had no GPS fix or power. Energy per distance spikes when slow: its axis goes to
+    the 95th percentile. Zoom with + / − or two fingers, drag to move, Full for all; tap
+    for the values;
+  - **energy**: a point's energy is the drop of the Batrium's remaining Ah x the voltage
+    (its own count of the shunt, 0.01 Ah: every bit of current, also between the app's
+    samples and while it missed some), when that fits the point (the time sampled is the
+    time that passed, the count went down: no recount at full); else the app's own count
+    (power x time, about once a second). Each trip also keeps the Batrium's state of charge
+    and remaining Ah at its start and end;
+  - **Export / Import** (next to TRIPS; the file's format: TECHNICAL.md): the trips and the all-time log as a JSON file, through
+    Android's file screen (Downloads, a USB stick, Drive ...; not in kiosk mode: switch it
+    off first). Importing adds the trips this tablet doesn't have (by their start) and keeps
+    whichever all-time log covers more distance (adding both would count trips twice).
+  The demo (website) shows made-up figures and stores none of them.
 - **12 V charger** (Victron Blue Smart): on the charger card (state, V, A) and in the battery
   details. Its Instant Readout key goes under Advanced (one field, saved as four T2
-  settings and confirmed).
+  settings and confirmed). The T2 link listens for it only while the TC charger is on (the two
+  are on shore power together; not during a firmware update). While charging with the
+  thrusters' bus quiet, it listens in bursts (1.5 s without a break every 6 s: it hears a
+  charger that advertises once a second every time) and sends the battery to the app at
+  most once a second instead of twice; with the thrusters' bus busy, the thrusters come
+  first: a light listen (40 ms of every 320 ms), which can miss such a charger for a while.
+  After 30 s without a reading it counts as not heard. The
+  charger card's badge shows BLE next to CAN while it is heard, and the card turns to WARNING
+  with its error number when it reports one.
 - **Advanced motor parameters** (Basic tab, default off): the thruster details show 10
   everyday values; on, all 24 (cutbacks, modulation, voltages, status words, estimates).
   Off also means they aren't polled.

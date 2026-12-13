@@ -35,8 +35,16 @@ bool ble_link_wants(uint8_t cls);
 
 /* Manufacturer data of an advertisement heard while scanning (NimBLE host task). */
 typedef void (*ble_link_mfg_fn)(const uint8_t *data, size_t len);
-/* Passive scanning on/off (e.g. the Victron charger's Instant Readout). Any task. */
-void ble_link_scan(bool on, ble_link_mfg_fn fn);
+/* Passive scanning (e.g. the Victron charger's Instant Readout). Any task.
+ *   OFF
+ *   LIGHT  40 ms of every 320 ms: little radio time, but a device that advertises about
+ *          once a second drifts in and out of step with it (runs of misses)
+ *   BURST  without a break for BLE_SCAN_BURST_MS, every BLE_SCAN_EVERY_MS: hears every
+ *          device that advertises at least once a second, at a quarter of the radio time */
+typedef enum { BLE_SCAN_OFF, BLE_SCAN_LIGHT, BLE_SCAN_BURST } ble_scan_mode_t;
+#define BLE_SCAN_BURST_MS 1500
+#define BLE_SCAN_EVERY_MS 6000
+void ble_link_scan(ble_scan_mode_t mode, ble_link_mfg_fn fn);
 
 void ble_link_set_mask(uint16_t conn, uint8_t mask);
 int  ble_link_connections(void);

@@ -70,6 +70,31 @@
     </div>
   </section>
 
+  <!-- ======================= efficiency details -->
+  <section id="scr-eff" class="screen" hidden>
+    <div class="eff-main">
+      <div id="tiles-eff" class="tiles"></div>
+      <div class="panel chart">
+        <h3><span id="eff-spd-title">ENERGY BY SPEED</span>
+          <span class="legend" id="eff-legend" hidden><i class="sw trip"></i>this trip <i class="sw usual"></i>recent (not on this trip) <i class="sw mark"></i>recent now</span>
+          <span class="seg" id="eff-mode"><button data-m="whkm">Per distance</button><button data-m="w">Power</button></span></h3>
+        <svg id="eff-spd"></svg>
+        <div class="note" id="eff-spd-note"></div>
+      </div>
+      <div class="panel chart">
+        <h3><span id="eff-time-title">TRIP</span>
+          <span class="seg" id="eff-metric"><button data-m="spd">Speed</button><button data-m="pwr">Power</button><button data-m="whkm">Per distance</button></span>
+          <span class="seg zoom" id="eff-zoom"><button id="eff-zout">−</button><button id="eff-zin">+</button><button id="eff-zfull">Full</button></span></h3>
+        <svg id="eff-time"></svg>
+        <div class="note" id="eff-time-note"></div>
+      </div>
+    </div>
+    <div class="side-panels">
+      <div class="panel"><h3 class="trips-h">TRIPS <span><button class="btn small" id="eff-export">Export…</button><button class="btn small" id="eff-import">Import…</button></span></h3>
+        <div id="eff-trips" class="trips"></div></div>
+    </div>
+  </section>
+
   <!-- ======================= settings: tabs -->
   <section id="scr-settings" class="screen" hidden>
     <nav id="tabs">

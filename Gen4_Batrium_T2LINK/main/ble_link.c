@@ -80,8 +80,9 @@ static int req_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt 
     size_t n = gp_reasm_feed(&c->rx, frag, len);
     if (n && !c->itvl_asked) {
         /* the client's first request: its set-up (pairing, MTU, discovery) is done; only now the
-         * interval for normal use. Asked earlier, an Android tablet lost its MTU answer and
-         * never finished connecting (a bonded client's subscription is back at pairing already) */
+         * interval for normal use, so that nothing else is in flight during the set-up (a
+         * bonded client's subscription is back at pairing already). A tablet that "lost its MTU
+         * answer" was Android's own service discovery colliding with it: see BleBridge.kt */
         c->itvl_asked = true;
         ble_link_fast(conn, false);
     }
@@ -326,8 +327,11 @@ static void advertise(void)
 
 /* ------------------------------------------------------------------ scanning */
 
-static ble_link_mfg_fn s_mfg;
-static volatile bool   s_scan_want, s_synced;
+static ble_link_mfg_fn          s_mfg;
+static volatile ble_scan_mode_t s_scan_mode;
+static volatile bool            s_synced;
+static struct ble_npl_callout   s_burst_co;          /* the next burst (set up in ble_link_init) */
+static bool                     s_burst_co_init;
 
 static void scan_start(void);
 
@@ -339,31 +343,47 @@ static int scan_event(struct ble_gap_event *ev, void *arg)
         if (ble_hs_adv_parse_fields(&f, ev->disc.data, ev->disc.length_data) == 0 && f.mfg_data &&
             f.mfg_data_len >= 2 && s_mfg)
             s_mfg(f.mfg_data, f.mfg_data_len);
-    } else if (ev->type == BLE_GAP_EVENT_DISC_COMPLETE && s_scan_want) {
-        scan_start();
+    } else if (ev->type == BLE_GAP_EVENT_DISC_COMPLETE) {
+        if (s_scan_mode == BLE_SCAN_LIGHT) scan_start();
+        else if (s_scan_mode == BLE_SCAN_BURST)       /* the rest of the period: quiet */
+            ble_npl_callout_reset(&s_burst_co, ble_npl_time_ms_to_ticks32(BLE_SCAN_EVERY_MS - BLE_SCAN_BURST_MS));
     }
     return 0;
 }
 
+static void burst_next(struct ble_npl_event *ev)
+{
+    (void)ev;
+    if (s_scan_mode == BLE_SCAN_BURST && !ble_gap_disc_active()) scan_start();
+}
+
 static void scan_start(void)
 {
+    const bool burst = s_scan_mode == BLE_SCAN_BURST;
     struct ble_gap_disc_params p;
     memset(&p, 0, sizeof(p));
     p.passive = 1;                      /* listen only: nothing is sent */
-    p.itvl = 512;                       /* every 320 ms ... */
-    p.window = 64;                      /* ... listen 40 ms: the advertising and connections go on */
+    /* light: every 320 ms listen 40 ms; burst: without a break (window = interval, 60 ms
+     * per channel). The advertising and the connections go on either way (they come first) */
+    p.itvl = burst ? 96 : 512;
+    p.window = burst ? 96 : 64;
     p.filter_duplicates = 0;            /* every advertisement: the values change */
-    int rc = ble_gap_disc(s_own_addr_type, BLE_HS_FOREVER, &p, scan_event, NULL);
-    if (rc != 0 && rc != BLE_HS_EALREADY) ESP_LOGW(TAG, "scan start failed: %d", rc);
+    int rc = ble_gap_disc(s_own_addr_type, burst ? BLE_SCAN_BURST_MS : BLE_HS_FOREVER, &p, scan_event, NULL);
+    if (rc != 0 && rc != BLE_HS_EALREADY) {
+        ESP_LOGW(TAG, "scan start failed: %d", rc);
+        if (burst) ble_npl_callout_reset(&s_burst_co, ble_npl_time_ms_to_ticks32(BLE_SCAN_EVERY_MS));   /* try again */
+    }
 }
 
-void ble_link_scan(bool on, ble_link_mfg_fn fn)
+void ble_link_scan(ble_scan_mode_t mode, ble_link_mfg_fn fn)
 {
     s_mfg = fn;
-    s_scan_want = on;
-    if (!s_synced) return;
-    if (on && !ble_gap_disc_active()) scan_start();
-    else if (!on && ble_gap_disc_active()) ble_gap_disc_cancel();
+    if (mode == s_scan_mode) return;
+    s_scan_mode = mode;
+    if (!s_synced || !s_burst_co_init) return;          /* BLE not (yet) running: on_sync starts it */
+    ble_npl_callout_stop(&s_burst_co);
+    if (ble_gap_disc_active()) ble_gap_disc_cancel();   /* no completion event after a cancel */
+    if (mode != BLE_SCAN_OFF) scan_start();
 }
 
 static void on_sync(void)
@@ -372,7 +392,7 @@ static void on_sync(void)
     ble_hs_id_infer_auto(0, &s_own_addr_type);
     s_synced = true;
     advertise();
-    if (s_scan_want) scan_start();
+    if (s_scan_mode != BLE_SCAN_OFF) scan_start();
     ESP_LOGI(TAG, "advertising as %s (passkey pairing)", s_name);
 }
 
@@ -442,6 +462,8 @@ void ble_link_init(const char *name, uint32_t passkey, ble_link_rx_fn rx, ble_li
     forget_pairings_if_new_pin();
     ble_npl_callout_init(&s_auth_co, nimble_port_get_dflt_eventq(), auth_check, NULL);
     ble_npl_callout_reset(&s_auth_co, ble_npl_time_ms_to_ticks32(AUTH_CHECK_MS));
+    ble_npl_callout_init(&s_burst_co, nimble_port_get_dflt_eventq(), burst_next, NULL);
+    s_burst_co_init = true;
     nimble_port_freertos_init(host_task);
 }
 

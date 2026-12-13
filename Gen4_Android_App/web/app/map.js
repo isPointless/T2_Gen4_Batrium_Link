@@ -52,7 +52,7 @@ function renderMap() {
     cfg.cards.forEach((c, i) => {
         const mc = mapCards[i];
         if (!mc) return;
-        const st = c.type === 'node' ? nodeState(c.id) : c.type === 'battery' ? bmsState() : c.type === 'efficiency' ? (linkState !== 'up' ? 'nolink' : effLive() ? 'on' : 'off') : chargerState();
+        const st = c.type === 'node' ? nodeState(c.id) : c.type === 'battery' ? bmsState() : c.type === 'efficiency' ? (linkState !== 'up' ? 'nolink' : effLive() ? 'on' : 'off') : chgCardState();
         stateClass(mc.el, st);
         for (const [k, b] of Object.entries(mc.vals)) {
             const r = c.type === 'node' ? nodeValue(c, k) : c.type === 'battery' ? batValue(k) : c.type === 'efficiency' ? effValue(k) : chgValue(k);

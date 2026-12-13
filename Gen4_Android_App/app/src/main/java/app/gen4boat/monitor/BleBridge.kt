@@ -45,7 +45,7 @@ import java.util.UUID
  *    user (onPinNeeded -> setPin). Android's own PIN dialog is not used: kiosk mode hides it.
  *
  * Android allows one GATT operation at a time; gen4link.js already waits for each
- * write before the next, and the connection set-up (MTU, services, notifications)
+ * write before the next, and the connection set-up (services, MTU, notifications)
  * runs as a chain of callbacks before the link is reported open.
  */
 @SuppressLint("MissingPermission")   // MainActivity asks for the permissions before the page starts
@@ -282,6 +282,7 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
 
     private fun closeGatt() {
         bondWait = false
+        step("")
         gatt?.let { try { it.disconnect(); it.close() } catch (_: Exception) {} }
         gatt = null
         reqChar = null
@@ -366,47 +367,102 @@ class BleBridge(private val ctx: Context, private val js: (String) -> Unit) {
         if (g == gatt) { closeGatt(); report("idle", why) }
     }
 
+    /* Set-up after connecting: services, then MTU, then notifications. Services first: with a
+     * bonded T2 link and no stored copy of its services (always after the T2 link restarted),
+     * Android discovers them itself on connecting. An MTU request sent meanwhile got its answer
+     * matched to the discovery (Samsung: "ATT - Ignore wrong response"): no MTU callback, the
+     * discovery failed, nothing was stored, and so every following connection failed the
+     * same way until Bluetooth restarted. discoverServices() waits for Android's own discovery.
+     * A step that doesn't finish within SETUP_STEP_MS: connection closed, the page connects
+     * again. (refresh() before closing only marks Android's copy stale: the discovery it starts
+     * is cancelled by the close. An empty copy is caught on the next connection: see below.) */
+    private val SETUP_STEP_MS = 8000L
+    private var setupStep = ""
+    private var rediscovered = false
+    private val setupWatch = Runnable {
+        val g = gatt
+        if (g != null && setupStep.isNotEmpty() && state == "connecting") {
+            refreshCache(g)
+            fail(g, "Bluetooth set-up stalled ($setupStep)")
+        }
+    }
+
+    private fun step(name: String) {
+        setupStep = name
+        main.removeCallbacks(setupWatch)
+        if (name.isNotEmpty()) main.postDelayed(setupWatch, SETUP_STEP_MS)
+    }
+
+    /** forget Android's stored copy of the T2 link's services (not public API, present everywhere) */
+    private fun refreshCache(g: BluetoothGatt) {
+        try { g.javaClass.getMethod("refresh").invoke(g) } catch (e: Exception) { Log.w(TAG, "refresh: ${e.message}") }
+    }
+
+    private fun subscribe(g: BluetoothGatt) {
+        val svc = g.getService(SERVICE) ?: return fail(g, "not a T2 link (no Gen4 service)")
+        val evt = svc.getCharacteristic(EVENT) ?: return fail(g, "Gen4 service incomplete")
+        step("notifications")
+        g.setCharacteristicNotification(evt, true)
+        val d = evt.getDescriptor(CCCD) ?: return fail(g, "no notification descriptor")
+        val ok = if (Build.VERSION.SDK_INT >= 33) {
+            g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothGatt.GATT_SUCCESS
+        } else {
+            @Suppress("DEPRECATION")
+            run { d.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE; g.writeDescriptor(d) }
+        }
+        if (!ok) fail(g, "can't enable notifications")
+    }
+
     private val gattCb = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) = main.post {
             if (g != gatt) return@post
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                if (!g.requestMtu(WANT_MTU)) g.discoverServices()
+                rediscovered = false
+                step("services")
+                if (!g.discoverServices()) fail(g, "can't discover services")
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 fail(g, if (status == 0) "disconnected" else "connection lost ($status)")
             }
         }.let {}
 
-        override fun onMtuChanged(g: BluetoothGatt, value: Int, status: Int) = main.post {
-            if (g != gatt) return@post
-            if (status == BluetoothGatt.GATT_SUCCESS) mtu = value
-            g.discoverServices()
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) = main.post {
+            if (g != gatt || setupStep != "services") return@post
+            val svc = if (status == BluetoothGatt.GATT_SUCCESS) g.getService(SERVICE) else null
+            val req = svc?.getCharacteristic(REQUEST)
+            if (req == null || svc?.getCharacteristic(EVENT) == null) {
+                /* Android's copy of the services is wrong (an earlier discovery that broke off
+                 * leaves an empty one, answered at once): forget it and read them from the T2
+                 * link, on this connection; closing would cancel that discovery */
+                if (!rediscovered) {
+                    rediscovered = true
+                    Log.w(TAG, "services: status $status, Gen4 service ${if (svc == null) "missing" else "incomplete"}: reading them again")
+                    refreshCache(g)
+                    step("services")
+                    main.postDelayed({ if (g == gatt && setupStep == "services" && !g.discoverServices()) fail(g, "can't discover services") }, 500)
+                    return@post
+                }
+                refreshCache(g)
+                return@post fail(g, if (status != BluetoothGatt.GATT_SUCCESS) "services not found ($status)"
+                                    else "not a T2 link (no Gen4 service)")
+            }
+            reqChar = req
+            step("MTU")
+            if (!g.requestMtu(WANT_MTU)) subscribe(g)
         }.let {}
 
-        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) = main.post {
-            if (g != gatt) return@post
-            val svc = g.getService(SERVICE) ?: return@post fail(g, "not a T2 link (no Gen4 service)")
-            val req = svc.getCharacteristic(REQUEST)
-            val evt = svc.getCharacteristic(EVENT)
-            if (req == null || evt == null) return@post fail(g, "Gen4 service incomplete")
-            reqChar = req
-            g.setCharacteristicNotification(evt, true)
-            val d = evt.getDescriptor(CCCD) ?: return@post fail(g, "no notification descriptor")
-            val ok = if (Build.VERSION.SDK_INT >= 33) {
-                g.writeDescriptor(d, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothGatt.GATT_SUCCESS
-            } else {
-                @Suppress("DEPRECATION")
-                run { d.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE; g.writeDescriptor(d) }
-            }
-            if (!ok) fail(g, "can't enable notifications")
+        override fun onMtuChanged(g: BluetoothGatt, value: Int, status: Int) = main.post {
+            if (g != gatt || setupStep != "MTU") return@post
+            if (status == BluetoothGatt.GATT_SUCCESS) mtu = value
+            subscribe(g)
         }.let {}
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) = main.post {
-            if (g != gatt) return@post
+            if (g != gatt || setupStep != "notifications") return@post
+            step("")
             if (status != BluetoothGatt.GATT_SUCCESS) return@post fail(g, "notifications refused ($status)")
             Log.i(TAG, "open: $address mtu $mtu")
-            // only now, with the set-up done (an interval change during the MTU exchange can lose its
-            // answer): balanced, 30-50 ms. The values come 5 times a second; the T2 link asks for
-            // 45-60 ms itself and shares its radio with WiFi (the Batrium) in between. A firmware
+            // only now, with the set-up done (nothing else in flight while it runs): balanced,
+            // 30-50 ms. The values come 5 times a second; the T2 link asks for 45-60 ms itself and shares its radio with WiFi (the Batrium) in between. A firmware
             // update gets a fast interval from the T2 link for its duration.
             g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)
             report("open")

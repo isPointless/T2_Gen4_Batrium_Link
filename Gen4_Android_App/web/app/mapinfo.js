@@ -107,7 +107,7 @@ let backTo = 'home';             /* where Back goes from a details screen: the b
 let settingsFrom = null;         /* the screen the settings were opened from: [name, i] */
 function show(name, i) {
     if (name === 'settings' && screen !== 'settings') settingsFrom = [screen, screen === 'node' ? detail : undefined];
-    if ((name === 'node' || name === 'battery') && (screen === 'home' || screen === 'map')) backTo = screen;
+    if ((name === 'node' || name === 'battery' || name === 'eff') && (screen === 'home' || screen === 'map')) backTo = screen;
     else if (name === 'home' || name === 'map') backTo = 'home';
     if (name === 'node') {
         detail = i;
@@ -126,7 +126,7 @@ function show(name, i) {
     $('#chip').hidden = true;
     const c = cfg.cards[detail];
     $('#title').textContent = name === 'home' || name === 'map' ? cfg.boatName : name === 'node' ? `${c.name} \u00B7 NODE ${c.id}`
-        : { battery: 'BATTERY', settings: 'SETTINGS', connect: 'T2 LINK' }[name];
+        : { battery: 'BATTERY', eff: 'EFFICIENCY', settings: 'SETTINGS', connect: 'T2 LINK' }[name];
     if (name !== 'connect' && window.Native) Native.stopScan();
     if (name === 'settings' && leaving !== 'settings') { draft = clone(cfg.cards); showTab(tab); }
     render();
@@ -141,8 +141,19 @@ window.App = {
         if (screen === 'connect' && !cfg.t2addr) return;
         if (!cfg.t2addr && IN_APP) chooseLink(false);       /* nothing chosen yet: keep looking */
         else if (screen === 'settings' && settingsFrom && settingsFrom[0] !== 'connect') show(settingsFrom[0], settingsFrom[1]);
-        else if ((screen === 'node' || screen === 'battery') && backTo === 'map') show('map');
+        else if ((screen === 'node' || screen === 'battery' || screen === 'eff') && backTo === 'map') show('map');
         else if (screen !== 'home') show('home');                  /* also from the map */
+    },
+    /* the app back in front (opened again, screen switched on) or a hardware key pressed: in
+     * use, like a touch. The idle time went on while it was in the background, so it could
+     * otherwise come back black (screen sleep) or dimmed (battery saver). */
+    /* the logs' file (Android's file screen, MainActivity) */
+    fileOpened(text) { effImported(text); },
+    fileSaved(ok, msg) { effFileDone(ok, msg); },
+    resumed() {
+        lastTouch = Date.now();
+        if (asleep) wake();
+        else if (dimmed) undim();
     },
 };
 

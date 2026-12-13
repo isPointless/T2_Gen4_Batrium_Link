@@ -91,6 +91,7 @@ const EF = {
     pow:   { label: 'Power used', unit: 'P' },
     sog:   { label: 'Speed over ground', unit: 'S' },
     left:  { label: 'Energy left', unit: 'kWh' },
+    ratio: { label: 'Energy vs recent (10 min)', unit: '%' },
 };
 const DEFS = { node: NF, battery: BF, charger: CF, efficiency: EF };
 /* efficiency card: energy per distance averaged over about this many seconds (avgS) */
@@ -254,6 +255,13 @@ function chargerState() {
     const b = link.bms;
     if (!chargerOn(b)) return 'off';
     return b.chgStatus & CHG_FAULTS ? 'warn' : 'on';
+}
+
+/* the charger card: the TC charger's state; a fault of the 12 V charger (Victron, heard only
+ * while the TC charger is on) is a warning too */
+function chgCardState() {
+    const st = chargerState();
+    return st === 'on' && vicOn(link.bms) && link.bms.vicError ? 'warn' : st;
 }
 
 const CHIP = { nolink: 'NO LINK', starting: 'STARTING UP\u2026', off: 'OFF', other: 'NOT GEN4', on: 'ON', warn: 'WARNING', fault: 'FAULT' };

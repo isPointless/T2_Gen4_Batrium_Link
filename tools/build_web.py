@@ -25,7 +25,7 @@ WEB = ROOT / "Gen4_Android_App" / "web"
 CLIENT = ROOT / "shared" / "clients" / "js" / "gen4link.js"
 TABLE = ROOT / "shared" / "components" / "gen4core" / "gen4_faults_table.c"
 
-APP_PARTS = ["base", "values", "home", "details", "settings", "system", "map", "route", "mapinfo", "link", "main"]
+APP_PARTS = ["base", "values", "home", "details", "effview", "settings", "system", "map", "route", "mapinfo", "link", "main"]
 
 STR = r'"((?:[^"\\]|\\.)*)"'
 ENTRY = re.compile(r"\{\s*0x([0-9A-Fa-f]{4}),\s*(\d+),\s*(\d+),\s*" + r",\s*".join([STR] * 4) + r"\s*\}")

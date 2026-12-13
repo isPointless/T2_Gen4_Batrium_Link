@@ -639,7 +639,13 @@ static void can_task(void *arg)
             t_quiet = t;
             quiet_check(t);
             ble_check(t);
-            bms_victron_tick(g_ble_on);
+            {   /* the 12 V charger: only while the TC charger is heard (the two are on shore power
+                 * together); not during a firmware update (the radio is its). Calm: the thrusters'
+                 * bus quiet as well (charging): more radio time for it */
+                tc_charger_t c;
+                bool thrusters = g_bus.t_rx_any && t - g_bus.t_rx_any < 3000u;
+                bms_victron_tick(g_ble_on && !ota_active() && bms_charger(&c), !thrusters);
+            }
             wifi_check(t);
         }
         if (!t_confirm && t - g_t_boot >= 30000) {     /* running fine for 30 s: keep this firmware */

@@ -231,7 +231,8 @@ function routeBattery(c) {
     const per = cfg.spd === 'kn' ? 1.852 : 1;
     return `<p class="battuse">Battery usage: <b>\u2248 ${Math.round(e.pct)} %</b> (${(e.wh / 1000).toFixed(1)} kWh)` +
         (left === null ? '' : `, arriving with <b class="${left < 20 ? 'warn' : ''}">\u2248 ${Math.max(0, Math.round(left))} %</b>`) +
-        `<small>${(e.whkm * per).toFixed(0)} ${unitText('E')}, from ${e.km.toFixed(0)} km logged ${e.band ? 'at this speed' : 'at all speeds'}; ` +
+        `<small>${(e.whkm * per).toFixed(0)} ${unitText('E')}, from ${e.km.toFixed(0)} km logged ${e.band ? 'at this speed' : 'at all speeds'}` +
+        `${e.over > 1.02 ? `, with ${Math.round((e.over - 1) * 100)} % for speeding up and slowing down (as on recent trips)` : ''}; ` +
         'wind, current and stops change it</small></p>' + (left !== null && left < 20 ? '<p class="warn">\u26A0 Less than 20 % left on arrival</p>' : '');
 }
 

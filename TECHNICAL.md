@@ -197,3 +197,66 @@ traffic (NMT/SYNC/EMCY, PDO, SDO, heartbeat, other) and our own share:
 per second). One notification per message, as both sides negotiate a 247-byte MTU. The
 Android app asks for a 247-byte MTU and high connection priority (Android: an 11.25–15 ms
 interval).
+
+## Efficiency log file (export / import)
+
+The app's efficiency details export the tablet's logs as one JSON file (Export… next to
+TRIPS; `effExportText()` in `Gen4_Android_App/web/app/values.js`) and import such a file
+(`effImportText()`). Units are SI throughout; times are milliseconds since 1970 (UTC) unless
+noted.
+
+```json
+{
+  "format": "gen4-efficiency",
+  "version": 2,
+  "exported": "2026-12-13T19:28:14.939Z",
+  "boat": "Panta Rhei",
+  "hist":  { "wh": 1177.8, "m": 5000 },
+  "bins":  { "10": { "wh": 1083.1, "m": 4920.0, "s": 1771.2 } },
+  "trips": [ { "t0": 1765650000000, "t1": 1765655400000, "mov": 4980, "m": 13540, "wh": 3091.6,
+               "s0": 76.4, "s1": 65.6, "a0": 213.9, "a1": 183.6, "rAt": 0.987,
+               "pts": [[15, 2.61, 2240, 15, 0.12, 180], [30, 2.64, 2210, 15, 0.08, 150]] } ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `format` | always `gen4-efficiency`; anything else is refused |
+| `version` | 2 (1.5.4: points with speed and power ranges); 1 had points of 3–4 numbers. Readers take both |
+| `exported`, `boat` | when and from which boat (information only) |
+| `hist` | the all-time log: energy (Wh) and distance (m) of every moving second with GPS speed and power, halved past 500 km (the last few hundred km count). Includes, once, a first figure of 5 km at 236 Wh/km |
+| `bins` | the all-time log per speed band, key = band number = floor(speed in km/h), 1 km/h wide: energy (Wh), distance (m), time (s; missing in logs from before 1.5.4). Since 1.5.4 only steady points (below) go in; each band is halved past 200 km |
+| `trips` | the trips, newest first, at most 500. A trip runs from moving off (above 0.6 m/s) until 10 minutes stopped, and is kept from 1 km and 2 minutes of moving |
+
+A trip:
+
+| Field | Meaning |
+|---|---|
+| `t0`, `t1` | start, and the last moment it moved (ms) |
+| `mov`, `m`, `wh` | moving time (s), distance (m), energy (Wh): all of it, speeding up and slowing down included |
+| `s0`, `s1`, `a0`, `a1` | optional: the Batrium's state of charge (%) and remaining Ah at its start and end |
+| `rAt` | optional: its energy against "recent" when it ended (1 = the same, 1.12 = 12 % more), recent then not including itself |
+| `pts` | the last 40 trips: a point per 15 s of moving (below) |
+| `bands` | older trips instead of `pts`: per speed band (key as in `bins`) `[Wh, m, s]` of its steady points |
+
+A point: `[t, v, w, d, dv, dw]`
+
+| # | Meaning |
+|---|---|
+| `t` | seconds since the trip's start, at the point's end |
+| `v` | mean speed over the point, m/s (GPS) |
+| `w` | mean power, W: the drop of the Batrium's remaining Ah × its voltage over the point when that fits (the time sampled is the time that passed, the count went down); else the app's own power × time, sampled about once a second |
+| `d` | the point's seconds (15; 30, 60 … where a very long trip's points were merged in pairs). Missing in version 1: 15 |
+| `dv`, `dw` | the speed range (m/s) and power range (W) over the point's samples. Missing in version 1: steady |
+
+**Steady** (used for every figure per speed: the bars, recent, energy vs recent, `bins`,
+`bands`): `dv` ≤ 0.35 m/s and `dw` ≤ max(300 W, 0.20 × `w`) within the point, and, when the
+point before it joins on (no stop between: its `t` at most 1.5 × `d` + 2 s earlier), the two
+points' `v` differ by at most 0.35 m/s and their `w` by at most that same power limit. The
+totals use every point. Points without `dv`/`dw` (version 1) count as steady.
+
+**Import:** trips are added when no trip with the same `t0` is there; invalid ones are
+skipped (counted in the message). `hist` and `bins` are taken from the file only when its
+`bins` cover more distance than the tablet's (adding both would count trips twice when the
+file came from this tablet or from one it was filled from). Then the newest 500 are kept, the
+last 40 with their points, older ones per band.

@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -125,10 +126,62 @@ class MainActivity : Activity() {
         }
     }
 
+    private var pendingSave: String? = null
+    private val REQ_SAVE = 41
+    private val REQ_OPEN = 42
+    private val MAX_FILE = 20 * 1024 * 1024
+
+    private fun fileSaved(ok: Boolean, msg: String) =
+        web.evaluateJavascript("window.App && App.fileSaved($ok, ${org.json.JSONObject.quote(msg)})", null)
+
+    @Deprecated("Activity result API of the platform Activity")
+    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+        super.onActivityResult(req, res, data)
+        val uri = data?.data
+        if (req == REQ_SAVE) {
+            val text = pendingSave
+            pendingSave = null
+            if (res != RESULT_OK || uri == null || text == null) return fileSaved(false, "cancelled")
+            try {
+                contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
+                fileSaved(true, uri.lastPathSegment?.substringAfterLast('/') ?: "")
+            } catch (e: Exception) { fileSaved(false, e.message ?: "write failed") }
+        } else if (req == REQ_OPEN) {
+            if (res != RESULT_OK || uri == null) return fileSaved(false, "cancelled")
+            try {
+                val bytes = contentResolver.openInputStream(uri)!!.use { s ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(65536)
+                    while (true) {
+                        val n = s.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > MAX_FILE) throw Exception("file too large")
+                    }
+                    out.toByteArray()
+                }
+                web.evaluateJavascript("window.App && App.fileOpened(${org.json.JSONObject.quote(String(bytes))})", null)
+            } catch (e: Exception) { fileSaved(false, e.message ?: "read failed") }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         kiosk.apply()
         map.onResume()
+        resumed()
+    }
+
+    /** in use again (back in front, or a hardware key): the page wakes from screen sleep / the dim */
+    private fun resumed() {
+        if (pageLoaded) web.evaluateJavascript("window.App && window.App.resumed && window.App.resumed()", null)
+    }
+
+    /** hardware keys (volume, the side keys) don't reach the page: they count as use here,
+     *  and still do what they do */
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) resumed()
+        return super.dispatchKeyEvent(e)
     }
 
     override fun onPause() { map.onPause(); super.onPause() }
@@ -186,6 +239,26 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun appVersion(): String = packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+
+        // ---- the efficiency logs to / from a file, through Android's own file screen (the user
+        // chooses where: Downloads, a USB stick, Drive ...). Not while locked to this app (kiosk):
+        // the file screen is another app. Answered with App.fileSaved(ok, msg) / App.fileOpened(text).
+        @JavascriptInterface
+        fun saveFile(name: String, text: String) = runOnUiThread {
+            if (kiosk.locked) return@runOnUiThread fileSaved(false, "kiosk")
+            pendingSave = text
+            val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/json").putExtra(Intent.EXTRA_TITLE, name)
+            try { startActivityForResult(i, REQ_SAVE) } catch (e: Exception) { pendingSave = null; fileSaved(false, "no file screen") }
+        }
+
+        @JavascriptInterface
+        fun openFile() = runOnUiThread {
+            if (kiosk.locked) return@runOnUiThread fileSaved(false, "kiosk")
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "application/octet-stream", "text/plain"))
+            try { startActivityForResult(i, REQ_OPEN) } catch (e: Exception) { fileSaved(false, "no file screen") }
+        }
 
         // ---- kiosk (see Kiosk.kt). Leaving it, and changing the PIN, need the PIN.
         @JavascriptInterface

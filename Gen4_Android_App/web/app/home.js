@@ -301,7 +301,6 @@ function renderHome() {
             /* green only while the figures come from the current run; grey for the logged average */
             showState(rt, linkState !== 'up' ? 'nolink' : effLive() ? 'on' : 'off', '');
             rt.el.querySelector('.chip').hidden = true;          /* calculated: no device state to show */
-            rt.el.querySelector('.more').hidden = true;          /* and no details screen */
             for (const f of c.fields) {
                 const r = effValue(f.k), a = rt.avgs[f.k];
                 setB(rt.vals[f.k], r.text, r.fresh);
@@ -311,9 +310,11 @@ function renderHome() {
             return;
         }
         if (c.type === 'charger') {
-            const st = chargerState(), b = link && link.bms;
-            showState(rt, st, st === 'warn' ? '\u26A0  Charger: ' + chargerFaultText(b.chgStatus) : '');
-            showSrc(rt, b && (b.chgFlags & CHG_FLAG.STATUS) && linkState === 'up' ? 'CAN' : '');
+            const st = chgCardState(), b = link && link.bms, up = linkState === 'up';
+            const tcWarn = chargerState() === 'warn', vicErr = up && vicOn(b) && b.vicError;
+            showState(rt, st, tcWarn ? '\u26A0  Charger: ' + chargerFaultText(b.chgStatus)
+                : vicErr ? `\u26A0  12 V charger: error ${b.vicError} (VictronConnect shows what it means)` : '');
+            showSrc(rt, up ? [chargerOn(b) ? 'CAN' : '', vicOn(b) ? 'BLE' : ''].filter(Boolean).join(' \u00B7 ') : '');
             for (const f of c.fields) { const r = chgValue(f.k); setB(rt.vals[f.k], r.text, r.fresh); }
             fitCheck(rt);
             if (rt.socfill) {
@@ -355,6 +356,6 @@ function renderHome() {
 function openCard(i) {
     const c = cfg.cards[i];
     if (!c) return;
-    if (c.type === 'efficiency') return;
-    if (c.type !== 'node') show('battery'); else show('node', i);
+    if (c.type === 'efficiency') show('eff');
+    else if (c.type !== 'node') show('battery'); else show('node', i);
 }

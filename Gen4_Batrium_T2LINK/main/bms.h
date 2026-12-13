@@ -24,11 +24,14 @@ bool bms_charger(tc_charger_t *out);
 bool bms_bus_active(uint32_t max_age_ms);
 
 /* 12 V charger (Victron Blue Smart, Instant Readout over BLE). Key all zero = off.
- * bms_victron_tick (CAN task, about 1 s): listens over BLE only while the TC charger is
- * heard (the two are on shore power together) and BLE is up. */
+ * bms_victron_tick (about every 200 ms): listens while `want` (BLE up and the TC charger heard:
+ * the two are on shore power together; not during a firmware update). `calm`: the thrusters'
+ * bus is quiet as well (charging, nothing fast to send): listening in bursts (BLE_SCAN_BURST,
+ * reliable) and the battery to the app at most once a second; otherwise the thrusters' data
+ * comes first: the light scan and twice a second. */
 #include "victron.h"
 void bms_victron_key(const uint8_t key[16]);
-void bms_victron_tick(bool ble_up);
+void bms_victron_tick(bool want, bool calm);
 bool bms_victron(victron_ac_t *out, uint32_t *age_ms);   /* false: not heard lately */
 /* Charger control (chgctl.h): the charger on CAN B (setting chgbus 1), commanded by the
  * T2 link. The CAN task hands the charger's frames from CAN B to bms_on_bus_b_frame()

@@ -655,8 +655,8 @@ its cards or tap **BOAT** to go back.
 - **Pins:** drag a pin by its number to another place in the list; when pins change places
   they slide there and light up briefly.
 - **Route summary** (in the planner): the bridges passed (and how many open), the lowest
-  fixed bridge, bridges without a known clearance, the narrowest and shallowest known
-  stretch, each with **Show**. Depth and width are known for few waterways from OpenStreetMap
+  fixed bridge, bridges without a known clearance, the narrowest stretch, the shallowest
+  known water and (since 1.5.7) the lowest draft allowed, each with **Show**. Depth and width are known for few waterways from OpenStreetMap
   (in the Dutch network about 5 % have a depth); the map data from 1.5.5 adds the authorities'
   own limits by hand (tools/waterway_rules.json):
   - **Waterschap AGV** (outside Amsterdam: the Vecht in three stretches, Angstel, Gein, Gaasp,
@@ -670,9 +670,12 @@ its cards or tap **BOAT** to go back.
     stretch where the class changes along a canal): the largest boat (beam, length) and the
     depth of the profile, given there below NAP and shown as **water at the canal level (NAP
     −0.40 m)**: class A1 2.60 m, A2 2.35 m, B and C 1.80 m, D 1.50 m, E 1.40 m.
-  The waterway's panel says where each figure comes from and which level a depth is measured
-  from ("of water at the canal level (NAP −0.40 m)"; OpenStreetMap's depths: "the level is not
-  given"). Bridges: the clearance FIS gives above the waterway's reference level (the panel
+  Two kinds of figure, kept apart (since 1.5.7): **Water depth** (what is there: Amsterdam's
+  profiles, some OpenStreetMap waterways) and **Draft allowed** (a rule: the most a boat may
+  draw, room under the keel already in it: AGV, some OpenStreetMap waterways). The waterway's
+  panel shows each with where it comes from ("AGV rule", "Gemeente Amsterdam",
+  "OpenStreetMap") and which level a depth is measured from ("at the canal level (NAP −0.40
+  m)"; OpenStreetMap's depths: "the level it is measured from is not given"). Bridges: the clearance FIS gives above the waterway's reference level (the panel
   names it, e.g. "the normal canal level (kanaalpeil)"); FIS's other height, usually measured
   from NAP, is shown beside it and not used.
 - **Battery usage** (since 1.5.0): each route shows "≈ n % battery usage", and the chosen one the
@@ -724,9 +727,11 @@ its cards or tap **BOAT** to go back.
   up: the IJ, the port, the canals of the state), which have their own rules. The waterway panel
   shows such a speed as "(Amsterdam rule; not in the map data)".
 - **Your boat's dimensions** (settings → Maps & navigation: draft, beam, air draft, length
-  (since 1.5.5), and a **margin under bridges**, default 10 cm, on top of the air draft): the
-  planner checks them against the bridges' openings, the locks' chambers and the depth, width,
-  height, draft, beam and length limits the waterway data has.
+  (since 1.5.5), a **margin under bridges**, default 10 cm, on top of the air draft, and
+  (since 1.5.7) **room under the keel**, default 20 cm, on top of the draft): the planner
+  checks them against the bridges' openings, the locks' chambers and the depth, width,
+  height, draft, beam and length limits the waterway data has. Water depths and lock sills
+  need the draft with the room under the keel; a draft allowed (a rule) the draft alone.
   When the shortest route may not fit, the planner offers two routes: **Shortest** (with
   the number of problems) and **Avoids the problems** (with how much longer). The one that
   fits is chosen; tap the other to take it. The chosen route is yellow on the map, the

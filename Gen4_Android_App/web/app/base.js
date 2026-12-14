@@ -132,7 +132,7 @@ const DEFAULT_CARDS = () => [
       fields: [{ k: 'whkm', big: 1 }, { k: 'range', big: 1 }, { k: 'tte', big: 1 }, { k: 'pow', big: 0 }, { k: 'left', big: 0 }] },
 ];
 const DEFAULTS = { boatName: 'GEN4 BOAT', pwr: 'kW', spd: 'kmh', gps: true, brightness: -1, t2addr: '', t2name: '', advanced: false,
-    nav: { kmh: 7, eta: 'fixed', reroute: true, draft: 0, beam: 0, air: 0, margin: 0.1, heading: 'gps' },
+    nav: { kmh: 7, eta: 'fixed', reroute: true, draft: 0, beam: 0, air: 0, margin: 0.1, keel: 0.2, heading: 'gps' },
     cardFit: 'fit',             /* more cards than fit: 'fit' (smaller) or 'scroll' */
     barsPeak: {},               /* direction bars from torque: the highest torque seen per node ID, Nm */
     sleepMin: 3,                /* screen sleep after this many minutes without touch and without boat activity; 0 = never */

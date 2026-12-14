@@ -7,7 +7,7 @@
  *   net.route([lon, lat], [lon, lat]) -> { coords, meters, names, startOff, endOff } or null
  *   net.routeVia([[lon, lat], ...])   -> the same through all points in order, plus legs[]
  *   WaterNet.along(route, [lon, lat]) -> { left, off }: metres left from the nearest point
- *   net.issues(route, boat)           -> where the boat ({ draft, beam, air } in m) doesn't
+ *   net.issues(route, boat)           -> where the boat ({ draft, deep, beam, air } in m) doesn't
  *                                        fit, as far as the data says (depth, width, bridges)
  *   net.alternatives(points, boat)    -> the shortest route and, when the boat doesn't fit
  *                                        it, the shortest one that avoids those places
@@ -185,7 +185,8 @@ class WaterNet {
         const ch = l.chambers;
         if (!ch.length) return null;
         const wideOk = (c) => !(boat.beam > 0 && c.width !== null && c.width < boat.beam);
-        const deepOk = (c) => !(boat.draft > 0 && c.depth !== null && c.depth < boat.draft);
+        const deep = boat.deep || boat.draft;   /* a depth needs the draft and room under the keel */
+        const deepOk = (c) => !(deep > 0 && c.depth !== null && c.depth < deep);
         const longOk = (c) => !(boat.length > 0 && c.length !== null && c.length < boat.length);
         if (ch.some((c) => wideOk(c) && deepOk(c) && longOk(c))) return null;
         const max = (f) => Math.max(...ch.map((c) => (c[f] === null ? -1 : c[f])));
@@ -211,7 +212,10 @@ class WaterNet {
             const x = this.lockIssue(this.locks[i], boat);
             if (x) out.push({ ...x, lock: i });
         }
-        if (boat.draft > 0 && depth > 0 && depth < boat.draft) out.push({ kind: 'depth', limit: depth });
+        /* a water depth: the draft and room under the keel (boat.deep); a draft limit (a rule: the
+         * most a boat may draw, the room already in it): the draft alone */
+        const deep = boat.deep || boat.draft;
+        if (deep > 0 && depth > 0 && depth < deep) out.push({ kind: 'depth', limit: depth });
         /* a rule's boat limits: draft, beam, length; met by its other set (alt) instead is fine too */
         const [, , , , maxbeam, maxlength, alt] = this.limits[this.edges[k][3]], rule = [];
         if (boat.draft > 0 && maxdraft > 0 && maxdraft < boat.draft) rule.push({ kind: 'draft', limit: maxdraft });
@@ -249,9 +253,9 @@ class WaterNet {
     }
 
     /** what a route passes: bridges (fixed/movable, lowest known clearance, unknown), the
-     *  narrowest and shallowest known stretch */
+     *  narrowest and shallowest known stretch (water depth) and the lowest draft limit */
     stats(route) {
-        const seen = [], st = { bridges: 0, movable: 0, unknown: 0, low: null, narrow: null, shallow: null, locks: [] };
+        const seen = [], st = { bridges: 0, movable: 0, unknown: 0, low: null, narrow: null, shallow: null, draftLim: null, locks: [] };
         for (const k of route.edges || []) {
             for (const i of this.edgeLocks.get(k) || []) if (!st.locks.includes(i)) st.locks.push(i);   /* in route order */
             for (const i of this.edgeBridges.get(k) || []) {
@@ -272,6 +276,8 @@ class WaterNet {
                 const sh = this.shapes[k];
                 st.shallow = { m: depth, name: wname, lon: sh[0][0], lat: sh[0][1], level: this.ways[this.edges[k][3]][12] || '' };
             }
+            const maxdraft = this.limits[this.edges[k][3]][3];
+            if (maxdraft > 0 && (!st.draftLim || maxdraft < st.draftLim.m)) { const sh = this.shapes[k]; st.draftLim = { m: maxdraft, name: wname, lon: sh[0][0], lat: sh[0][1] }; }
         }
         return st;
     }

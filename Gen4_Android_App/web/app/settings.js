@@ -725,6 +725,7 @@ function renderNavSettings() {
     $('#nav-speed-v').textContent = `${(n.kmh * f).toFixed(1)} ${unitText('S')}`;
     segSet('#nav-eta', n.eta);
     segSet('#nav-margin', n.margin);
+    segSet('#nav-keel', n.keel);
     segSet('#nav-reroute', n.reroute ? 1 : 0);
     segSet('#nav-heading', n.heading === 'compass' ? 'compass' : 'gps');
     for (const k of ['draft', 'beam', 'air', 'length']) if (document.activeElement !== $('#nav-' + k)) $('#nav-' + k).value = n[k] || '';
@@ -743,6 +744,7 @@ function bindNavSettings() {
     $('#nav-speed').oninput = () => { cfg.nav.kmh = +$('#nav-speed').value * (cfg.spd === 'kn' ? 1.852 : 1); save(); };
     $$('#nav-eta button').forEach((b) => b.onclick = () => { cfg.nav.eta = b.dataset.v; save(); });
     $$('#nav-margin button').forEach((b) => b.onclick = () => { cfg.nav.margin = +b.dataset.v; save(); if (planner) computePlan(); });
+    $$('#nav-keel button').forEach((b) => b.onclick = () => { cfg.nav.keel = +b.dataset.v; save(); if (planner) computePlan(); });
     $$('#nav-reroute button').forEach((b) => b.onclick = () => { cfg.nav.reroute = b.dataset.v === '1'; save(); });
     $$('#nav-heading button').forEach((b) => b.onclick = () => { cfg.nav.heading = b.dataset.v; save(); applyMapPrefs(); });
     for (const k of ['draft', 'beam', 'air', 'length']) $('#nav-' + k).onchange = () => {

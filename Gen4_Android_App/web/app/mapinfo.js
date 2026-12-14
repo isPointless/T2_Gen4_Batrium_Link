@@ -72,11 +72,14 @@ function renderInfo() {
             ['Length', fmtKm(w.length)], ['Class (CEMT)', w.cemt], ['Speed limit', w.maxspeed ? `${w.maxspeed}${/^\d+([.,]\d+)?$/.test(w.maxspeed) ? ' km/h' : ''}` +
                 (w.speedRule ? ` (${w.speedRule} rule; not in the map data)` : '') : ''],
             ['Width', w.width ? `${w.width} m` : ''],
-            ['Depth', w.depth ? `${w.depth} m ` + (w.level ? `of water at ${w.level}` : '(OpenStreetMap: the level it is measured from is not given)') : ''],
-            ['Height limit', w.height ? `${w.height} m` : ''], ['Draft limit', w.maxdraft ? `${w.maxdraft} m` : ''],
+            ['Water depth', w.depth ? `${w.depth} m ` + (w.level ? `at ${w.level} (${depthSrc(w)})` : '(OpenStreetMap: the level it is measured from is not given)') : ''],
+            ['Draft allowed', w.maxdraft ? `${w.maxdraft} m (${draftSrc(w)})` : ''],
+            ['Height limit', w.height ? `${w.height} m` : ''],
             ['Max. beam', w.maxbeam ? `${w.maxbeam} m` : ''], ['Max. length', w.maxlength ? `${w.maxlength} m` : ''],
             ['Or', w.alt ? `drawing at most ${w.alt[0]} m: up to ${w.alt[1]} m long and ${w.alt[2]} m wide` : ''],
             ['One-way', w.oneway ? 'yes, partly or all' : ''], ['Bridges', String(w.bridges)]]) +
+            (w.depth || w.maxdraft ? '<p class="note">Water depth: what is there; the route planner keeps room under the keel (settings). ' +
+                'Draft allowed: the most a boat may draw, by rule (the room is in it).</p>' : '') +
             (w.note ? `<p class="note">${esc(w.note)}</p>` : '') +
             '<p class="note">From OpenStreetMap; limits by an authority\u2019s rule where a note says so (AGV, Gemeente Amsterdam); bridges and locks from Rijkswaterstaat (FIS). Empty rows: not known.</p>';
     }
@@ -179,6 +182,11 @@ window.App = {
 };
 
 /* the reference levels FIS names for locks */
+/* where a waterway's figure comes from: a depth with its level is Amsterdam's (a passage profile;
+ * OpenStreetMap gives no level), a draft limit by a note "AGV..." the AGV's rule */
+const depthSrc = (w) => (/^Amsterdam/.test(w.note || '') ? 'Gemeente Amsterdam' : 'OpenStreetMap');
+const draftSrc = (w) => (/^AGV/.test(w.note || '') ? 'AGV rule' : 'OpenStreetMap');
+
 const LEVEL_TEXT = { Kanaalpeil: 'the canal level (kanaalpeil)', Meerpeil: 'the lake level (meerpeil)', NAP: 'NAP',
     Boezempeil: 'the boezem level', Polderpeil: 'the polder level', Zomerpeil: 'the summer level', Winterpeil: 'the winter level' };
 /* ---- how an opening bridge or a lock is operated (Rijkswaterstaat FIS): phone, VHF, the

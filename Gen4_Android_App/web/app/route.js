@@ -22,8 +22,9 @@ let nav = null;                 /* { route, pinsLeft: [[lon, lat], ...], offSinc
 
 const navCfg = () => cfg.nav;
 /* the air draft the planner uses: with the margin (settings) on top */
-const boatDims = () => { const n = navCfg(), air = +n.air || 0; return { draft: +n.draft || 0, beam: +n.beam || 0, air: air > 0 ? Math.round((air + (+n.margin || 0)) * 100) / 100 : 0 }; };
-const hasDims = () => { const b = boatDims(); return b.draft > 0 || b.beam > 0 || b.air > 0; };
+const boatDims = () => { const n = navCfg(), air = +n.air || 0; return { draft: +n.draft || 0, beam: +n.beam || 0, length: +n.length || 0,
+    air: air > 0 ? Math.round((air + (+n.margin || 0)) * 100) / 100 : 0 }; };
+const hasDims = () => { const b = boatDims(); return b.draft > 0 || b.beam > 0 || b.air > 0 || b.length > 0; };
 const gpsHere = () => (gps.fix && Date.now() - gps.t < 10000 ? [gps.fix.lon, gps.fix.lat] : null);
 
 let waterNetLoading = null;              /* the load in progress (several callers share it) */
@@ -115,8 +116,10 @@ function routeTime(m) {
 const clock = (ms) => { const d = new Date(Date.now() + ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const speedText = () => `${(routeMps() * (cfg.spd === 'kn' ? 1.943844 : 3.6)).toFixed(1)} ${unitText('S')}${navCfg().eta === 'dynamic' ? ' (your speed)' : ''}`;
 const fmtKm = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
-const ISSUE_TEXT = { depth: 'depth', draft: 'draft limit', width: 'width', height: 'clearance', bridge: 'bridge clearance', bridgewidth: 'bridge width' };
-const issueText = (x) => `${x.name}: ${ISSUE_TEXT[x.kind]} ${x.limit} m (your boat: ${x.kind === 'width' || x.kind === 'bridgewidth' ? boatDims().beam
+const ISSUE_TEXT = { depth: 'depth', draft: 'draft limit', width: 'width', height: 'clearance', bridge: 'bridge clearance', bridgewidth: 'bridge width',
+    lockwidth: 'lock width', lockdepth: 'depth over the lock sill', locklength: 'lock length', beam: 'beam limit', length: 'length limit' };
+const issueText = (x) => `${x.name}: ${ISSUE_TEXT[x.kind]} ${x.limit} m (your boat: ${['width', 'bridgewidth', 'lockwidth', 'beam'].includes(x.kind) ? boatDims().beam
+    : ['length', 'locklength'].includes(x.kind) ? boatDims().length
     : x.kind === 'height' || x.kind === 'bridge' ? boatDims().air + (navCfg().margin ? ' with the margin' : '') : boatDims().draft} m)`;
 
 async function computePlan() {
@@ -245,7 +248,11 @@ function routeStats(plan) {
         `${st.unknown ? `, <span class="warn">${st.unknown} without a known clearance</span>` : ''}</p>` +
         `<p>Lowest fixed bridge: ${st.low ? `<b>${st.low.m} m</b> ${esc(st.low.name)}${show(st.low)}` : 'none known'}</p>` +
         `<p>Narrowest: ${st.narrow ? `<b>${st.narrow.m} m</b> ${esc(st.narrow.name)}${show(st.narrow)}` : 'unknown'}` +
-        ` · shallowest: ${st.shallow ? `<b>${st.shallow.m} m</b> ${esc(st.shallow.name)}${show(st.shallow)}` : 'unknown'}</p></div>`;
+        ` · shallowest: ${st.shallow ? `<b>${st.shallow.m} m</b>${st.shallow.level ? ` (at ${esc(st.shallow.level)})` : ''} ${esc(st.shallow.name)}${show(st.shallow)}` : 'unknown'}</p>` +
+        (st.locks && st.locks.length ? `<p>${st.locks.length} lock${st.locks.length === 1 ? '' : 's'}: ` + st.locks.map((i) => {
+            const l = waterNet.locks[i], vhf = l.info && l.info.vhf.length ? ` (VHF ${l.info.vhf.join(', ')})` : '';
+            return `${esc(l.name || 'lock')}${esc(vhf)}${show(l)}`;
+        }).join(' \u00B7 ') + '</p>' : '') + '</div>';
 }
 
 /* drag a pin by its number to another place in the list */

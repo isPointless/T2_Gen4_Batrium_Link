@@ -124,7 +124,7 @@ function renderUpdates() {
     for (const r of releases) {
         const assets = (r.assets || []).filter((a) => kind(a.name));
         if (!assets.length) continue;
-        html += `<div class="rel"><div class="h"><b>${esc(r.name || r.tag_name)}</b><span>${esc((r.published_at || '').slice(0, 10))}${r.prerelease ? ' \u00B7 pre-release' : ''}</span></div>` +
+        html += `<div class="rel"><div class="h"><b>${esc(r.name || r.tag_name)}</b><span>${esc((r.published_at || '').slice(0, 10))}${r.prerelease && r.tag_name !== 'map' ? ' \u00B7 pre-release' : ''}</span></div>` +
             assets.map((a) => row(a.name, KIND_LABEL[kind(a.name)], a.size, a.browser_download_url)).join('') + '</div>';
     }
     $('#rel-list').innerHTML = html || '<p class="note">No releases loaded. "Check now" needs internet.</p>';

@@ -1,4 +1,4 @@
-/* app/mapinfo.js -- what a tap on the map shows: a bridge or a waterway.
+/* app/mapinfo.js -- what a tap on the map shows: a lock, a bridge or a waterway.
  * Part of the display's app.js: tools/build_web.py joins web/app/*.js in the order of
  * its APP_PARTS into one script (one scope). */
 
@@ -8,8 +8,12 @@ let info = null;
 async function showInfo(lon, lat) {
     const net = await loadWaterNet().catch(() => null);
     if (!net) return;
-    const bi = net.nearestBridge([lon, lat], 25);
-    if (bi >= 0) {
+    const li = net.nearestLock ? net.nearestLock([lon, lat], 80) : -1;      /* a lock is big: 80 m */
+    const bi = li >= 0 ? -1 : net.nearestBridge([lon, lat], 25);
+    if (li >= 0) {
+        info = { lock: li };
+        highlight({ points: [[net.locks[li].lon, net.locks[li].lat]] });
+    } else if (bi >= 0) {
         info = { bridge: bi };
         highlight({ points: [[net.bridges[bi].lon, net.bridges[bi].lat]] });
     } else {
@@ -34,16 +38,28 @@ function renderInfo() {
     const kv2 = (rows) => '<div class="kv">' + rows.filter((r) => r[1] !== '' && r[1] !== undefined && r[1] !== null)
         .map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join('') + '</div>';
     let html;
-    if (info.bridge !== undefined) {
+    if (info.lock !== undefined) {
+        const l = waterNet.locks[info.lock], ch = l.chambers;
+        const m = (v) => (v === null ? '?' : `${v}`);
+        const chamber = (c, k) => [ch.length > 1 ? `Chamber ${k + 1}` : 'Chamber',
+            `${m(c.length)} \u00D7 ${m(c.width)} m${c.depth === null ? '' : `, ${c.depth} m over the sill`}`];
+        const fits = hasDims() && ch.length ? waterNet.lockIssue(l, boatDims()) : undefined;
+        html = `<h3>LOCK</h3><h2>${esc(l.name || 'Lock')}</h2>` + kv2([...ch.map(chamber),
+            ['Sill depth below', ch.some((c) => c.depth !== null) ? (LEVEL_TEXT[l.level] || l.level || 'the reference level') : ''],
+            ['Your boat', fits === undefined ? '' : fits ? `does not fit (${ISSUE_TEXT[fits.kind]} ${fits.limit} m)` : 'fits, as far as known'],
+            ['Source', 'Rijkswaterstaat (FIS)']]) +
+            (l.info ? bridgeService(l) : '<p class="note">No operating times or contact in FIS.</p>') +
+            '<p class="note">Length \u00D7 width of each chamber (the gate width); the depth over the sill at the reference level, not the live water level.</p>';
+    } else if (info.bridge !== undefined) {
         const b = waterNet.bridges[info.bridge], mine = waterNet.overrides.has(b.key);
         const os = waterNet.openingsOf(b), src = b.src === 'fis' ? 'Rijkswaterstaat (FIS)' : 'OpenStreetMap';
-        const level = { KP: 'the normal canal level', NAP: 'NAP', MP: 'the mean level', SP: 'the summer level', PP: 'the polder level', BP: 'the boezem level' }[b.level];
+        const level = { KP: 'the normal canal level (kanaalpeil)', NAP: 'NAP', MP: 'the mean level', SP: 'the summer level', PP: 'the polder level', BP: 'the boezem level' }[b.level];
         const opening = (o, k) => [os.length > 1 ? `Opening ${k + 1}` : 'Opening', (o.movable ? 'opens; ' : 'fixed; ') +
             `clearance ${o.clr === null ? 'unknown' : o.clr + ' m'}${o.movable && o.clr !== null ? ' closed' : ''}${o.user ? ' (yours)' : ''}` +
-            `${o.width === null ? '' : `, width ${o.width} m`}${o.other !== null && o.other !== undefined && !o.user ? ` (FIS also lists ${o.other} m)` : ''}`];
+            `${o.width === null ? '' : `, width ${o.width} m`}${o.other !== null && o.other !== undefined && !o.user ? `; FIS's other height: ${o.other} m (its figure usually measured from NAP; not used)` : ''}`];
         const fits = hasDims() ? waterNet.bridgeIssue(b, boatDims()) : undefined;
         html = `<h3>BRIDGE</h3><h2>${esc(b.name || 'Bridge')}</h2>` + kv2([['Number', b.ref], ...os.map(opening), ['Source', src],
-            ['Clearance above', level ? level : b.src === 'fis' ? 'the reference level of the waterway' : ''],
+            ['Clearance measured from', level ? level : b.src === 'fis' ? 'the reference level of the waterway' : 'not given (OpenStreetMap)'],
             ['Your boat', fits === undefined ? '' : fits ? `does not fit (${ISSUE_TEXT[fits.kind]} ${fits.limit} m)` : 'fits, as far as known']]) +
             (b.movable && b.info ? bridgeService(b) : '') +
             `<p class="note">Not the live water level: higher water means less room. Your own clearance for the fixed passage ` +
@@ -55,9 +71,14 @@ function renderInfo() {
         html = `<h3>WATERWAY</h3><h2>${esc(w.name || 'unnamed waterway')}</h2>` + kv2([
             ['Length', fmtKm(w.length)], ['Class (CEMT)', w.cemt], ['Speed limit', w.maxspeed ? `${w.maxspeed}${/^\d+([.,]\d+)?$/.test(w.maxspeed) ? ' km/h' : ''}` +
                 (w.speedRule ? ` (${w.speedRule} rule; not in the map data)` : '') : ''],
-            ['Width', w.width ? `${w.width} m` : ''], ['Depth', w.depth ? `${w.depth} m` : ''], ['Height limit', w.height ? `${w.height} m` : ''],
-            ['Draft limit', w.maxdraft ? `${w.maxdraft} m` : ''], ['One-way', w.oneway ? 'yes, partly or all' : ''], ['Bridges', String(w.bridges)]]) +
-            '<p class="note">From OpenStreetMap (and Rijkswaterstaat for bridges). Empty rows: not known.</p>';
+            ['Width', w.width ? `${w.width} m` : ''],
+            ['Depth', w.depth ? `${w.depth} m ` + (w.level ? `of water at ${w.level}` : '(OpenStreetMap: the level it is measured from is not given)') : ''],
+            ['Height limit', w.height ? `${w.height} m` : ''], ['Draft limit', w.maxdraft ? `${w.maxdraft} m` : ''],
+            ['Max. beam', w.maxbeam ? `${w.maxbeam} m` : ''], ['Max. length', w.maxlength ? `${w.maxlength} m` : ''],
+            ['Or', w.alt ? `drawing at most ${w.alt[0]} m: up to ${w.alt[1]} m long and ${w.alt[2]} m wide` : ''],
+            ['One-way', w.oneway ? 'yes, partly or all' : ''], ['Bridges', String(w.bridges)]]) +
+            (w.note ? `<p class="note">${esc(w.note)}</p>` : '') +
+            '<p class="note">From OpenStreetMap; limits by an authority\u2019s rule where a note says so (AGV, Gemeente Amsterdam); bridges and locks from Rijkswaterstaat (FIS). Empty rows: not known.</p>';
     }
     html += '<div class="btns"><button class="btn" data-info="close">Close</button></div>';
     box.innerHTML = html;
@@ -157,8 +178,11 @@ window.App = {
     },
 };
 
-/* ---- how an opening bridge is operated (Rijkswaterstaat FIS): phone, VHF, the authority,
- * today's hours, whether it is operated now, notes */
+/* the reference levels FIS names for locks */
+const LEVEL_TEXT = { Kanaalpeil: 'the canal level (kanaalpeil)', Meerpeil: 'the lake level (meerpeil)', NAP: 'NAP',
+    Boezempeil: 'the boezem level', Polderpeil: 'the polder level', Zomerpeil: 'the summer level', Winterpeil: 'the winter level' };
+/* ---- how an opening bridge or a lock is operated (Rijkswaterstaat FIS): phone, VHF, the
+ * authority, today's hours, whether it is operated now, notes */
 const HOW = { '': '', GEEN: 'no service', VERZ: 'on request', ZELF: 'self-service', BVAF: 'request in advance',
     KONV: 'in convoys', OPEN: 'left open' };
 const hhmm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;

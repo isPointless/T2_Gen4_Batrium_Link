@@ -14,6 +14,11 @@ points), whether it is operated remotely, FIS's note, the managing authority (na
 and its operating times (periods of the year, per weekday the hours and how: on request,
 self-service, no service, ...).
 
+Locks (since 1.5.5): every lock with its position (the middle of its outline), name, phone,
+VHF channels, whether it is operated remotely, note, operating times, authority, and its
+chambers: length, gate width and the depth over the sill (below the waterway's reference
+level; the shallower of the two sills).
+
 Clearance: FIS has two heights per opening. ClearanceHeightClosed is the clearance above
 the waterway's reference level (KP = the normal canal level; Amsterdam NAP -0.40 m):
 on the Amsterdam-Rijnkanaal it gives the canal's 9.10 m, for the Berta de Vriesbrug
@@ -79,17 +84,42 @@ def num(v):
     return round(float(v), 2) if v is not None else None
 
 
+def channels(vals):
+    """VHF channels as separate strings: FIS sometimes has "22, 69" in one field."""
+    out = []
+    for v in vals or []:
+        for c in re.split(r"[,;/\s]+", str(v)):
+            if c and c not in out:
+                out.append(c)
+    return out
+
+
+def outline(geom):
+    """A WKT polygon's ring as [[lon, lat], ...] (6 decimals), or []."""
+    return [[round(float(a), 6), round(float(b), 6)] for a, b in re.findall(r"(-?\d+\.\d+) (-?\d+\.\d+)", geom or "")]
+
+
+def middle(geom):
+    """The middle (mean of the points) of a WKT point or polygon, or None."""
+    pts = [(float(a), float(b)) for a, b in re.findall(r"(-?\d+\.\d+) (-?\d+\.\d+)", geom or "")]
+    if not pts:
+        return None
+    if len(pts) > 1 and pts[0] == pts[-1]:
+        pts = pts[:-1]                                    # a ring repeats its first point
+    return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+
+
 def main(argv):
     if len(argv) != 1:
         sys.exit(__doc__)
     gen = get(f"{BASE}/geogeneration")["GeoGeneration"]
     bridges = {b["Id"]: b for b in pages(gen, "bridge")}
     admins = {a["Id"]: a for a in pages(gen, "administration")}
-    vhf = {}
+    vhf = {}                                              # (parent type, id) -> channels
     for r in pages(gen, "radiocallinpoint"):
-        if r.get("ParentGeoType") == "bridge" and r.get("VhfChannels"):
-            vhf.setdefault(r["ParentId"], [])
-            vhf[r["ParentId"]] += [c for c in r["VhfChannels"] if c not in vhf[r["ParentId"]]]
+        if r.get("ParentGeoType") in ("bridge", "lock") and r.get("VhfChannels"):
+            k = (r["ParentGeoType"], r["ParentId"])
+            vhf[k] = channels(vhf.get(k, []) + list(r["VhfChannels"]))
     optimes = {str(t["Id"]): times(t) for t in pages(gen, "operatingtimes")}
     out = []
     for o in pages(gen, "opening"):
@@ -116,14 +146,32 @@ def main(argv):
         br = bridges.get(bid) or {}
         ad = admins.get(br.get("AdministrationId")) or {}
         t = str(br["OperatingTimesId"]) if br.get("OperatingTimesId") is not None else None
-        i = [br.get("PhoneNumber") or "", vhf.get(bid, []), 1 if br.get("IsRemoteControlled") else 0, (br.get("Note") or "").strip(),
+        i = [br.get("PhoneNumber") or "", vhf.get(("bridge", bid), []), 1 if br.get("IsRemoteControlled") else 0, (br.get("Note") or "").strip(),
              t if t in optimes else None, ad.get("Name") or "", ad.get("PhoneNumber") or ""]
         if any(i):
             info[str(bid)] = i
+    # locks: [lon, lat, name, info like a bridge's, chambers [[length, width, depth over sill], ...], level, outline]
+    chambers = {}
+    for c in pages(gen, "chamber"):
+        sills = [-x for x in (c.get("SillDepthBeBu"), c.get("SillDepthBoBi")) if x is not None and x < 0]
+        chambers.setdefault(c.get("ParentId"), []).append([num(c.get("Length")), num(c.get("GateWidth")), num(min(sills)) if sills else None])
+    locks = []
+    for lk in pages(gen, "lock"):
+        p = middle(lk.get("Geometry"))
+        if not p or (lk.get("Condition") or "CONSTRUCTED") != "CONSTRUCTED":
+            continue
+        ad = admins.get(lk.get("AdministrationId")) or {}
+        t = str(lk["OperatingTimesId"]) if lk.get("OperatingTimesId") is not None else None
+        i = [lk.get("PhoneNumber") or "", vhf.get(("lock", lk["Id"]), []), 1 if lk.get("IsRemoteControlled") else 0,
+             (lk.get("Note") or "").strip(), t if t in optimes else None, ad.get("Name") or "", ad.get("PhoneNumber") or ""]
+        ref = lk.get("ReferenceLevelBeBu") or ""
+        locks.append([round(p[0], 6), round(p[1], 6), lk.get("Name") or "", i if any(i) else None,
+                      chambers.get(lk["Id"], []), "" if ref == "UNSPECIFIED" else ref, outline(lk.get("Geometry"))])
     json.dump({"source": "Rijkswaterstaat FIS", "geogeneration": gen, "openings": out, "bridgeinfo": info,
-               "optimes": optimes}, open(argv[0], "w"))
+               "locks": locks, "optimes": optimes}, open(argv[0], "w"))
     print(f"FIS: {len(out)} openings of {len(set(o['bridge'] for o in out))} bridges "
-          f"({sum(1 for o in out if o['clearance'] is not None)} with a clearance) -> {argv[0]}")
+          f"({sum(1 for o in out if o['clearance'] is not None)} with a clearance), {len(locks)} locks "
+          f"({sum(1 for x in locks if x[3] and x[3][4])} with operating times) -> {argv[0]}")
 
 
 if __name__ == "__main__":

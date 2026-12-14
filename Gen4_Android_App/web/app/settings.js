@@ -727,7 +727,7 @@ function renderNavSettings() {
     segSet('#nav-margin', n.margin);
     segSet('#nav-reroute', n.reroute ? 1 : 0);
     segSet('#nav-heading', n.heading === 'compass' ? 'compass' : 'gps');
-    for (const k of ['draft', 'beam', 'air']) if (document.activeElement !== $('#nav-' + k)) $('#nav-' + k).value = n[k] || '';
+    for (const k of ['draft', 'beam', 'air', 'length']) if (document.activeElement !== $('#nav-' + k)) $('#nav-' + k).value = n[k] || '';
     $('#layers').innerHTML = LAYER_NAMES.map(([k, t]) => `<div class="set"><label>${esc(t)}</label>` +
         `<div class="seg" data-layer="${k}"><button data-v="1" class="${cfg.layers[k] ? 'on' : ''}">On</button>` +
         `<button data-v="0" class="${cfg.layers[k] ? '' : 'on'}">Off</button></div></div>`).join('');
@@ -745,9 +745,9 @@ function bindNavSettings() {
     $$('#nav-margin button').forEach((b) => b.onclick = () => { cfg.nav.margin = +b.dataset.v; save(); if (planner) computePlan(); });
     $$('#nav-reroute button').forEach((b) => b.onclick = () => { cfg.nav.reroute = b.dataset.v === '1'; save(); });
     $$('#nav-heading button').forEach((b) => b.onclick = () => { cfg.nav.heading = b.dataset.v; save(); applyMapPrefs(); });
-    for (const k of ['draft', 'beam', 'air']) $('#nav-' + k).onchange = () => {
+    for (const k of ['draft', 'beam', 'air', 'length']) $('#nav-' + k).onchange = () => {
         const v = parseFloat(String($('#nav-' + k).value).replace(',', '.'));
-        cfg.nav[k] = v > 0 && v < 30 ? Math.round(v * 100) / 100 : 0;
+        cfg.nav[k] = v > 0 && v < (k === 'length' ? 200 : 30) ? Math.round(v * 100) / 100 : 0;
         save();
         if (planner) computePlan();
     };

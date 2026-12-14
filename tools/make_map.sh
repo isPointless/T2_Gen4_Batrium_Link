@@ -70,7 +70,8 @@ if [ "$WATERWAYS" = 1 ]; then
         python3 -I "$root/tools/fis_openings.py" "$tmp/fis.json" && fis="--fis $tmp/fis.json"
     fi
     python3 -I "$root/tools/make_waterways.py" "$tmp/ww.geojsonseq" "$ww" "$tmp/br.geojsonseq" $fis \
-        --speed-rules "$root/tools/speed_rules.json" --areas "$tmp/adm.geojsonseq"
+        --speed-rules "$root/tools/speed_rules.json" --areas "$tmp/adm.geojsonseq" \
+        --rules "$root/tools/waterway_rules.json"
     echo "$ww" >> "$root/release/map/latest.txt"
     rm -r "$tmp"
 fi

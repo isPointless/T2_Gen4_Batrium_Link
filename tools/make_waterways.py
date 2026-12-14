@@ -34,11 +34,17 @@ Output (gzip JSON, compact): {
   "edges": [[a, b, length_m, way, dir, [dlon, dlat, ...]], ...]
             dir 0 both ways, 1 only a->b, 2 only b->a; the shape between a and b as
             1e-6 degree steps from a
-  "ways":  [[name, cemt, maxspeed, width, depth, maxheight, maxdraft, (speed rule source)], ...]
-           the 8th field only where the speed comes from a local rule (speed_rules.json), not OSM
+  "ways":  [[name, cemt, maxspeed, width, depth, maxheight, maxdraft, (speed rule source),
+            (maxbeam, maxlength, rule note, [alt maxdraft, maxlength, maxbeam] or null, depth level)], ...]
+           the 8th field only where the speed comes from a local rule (speed_rules.json, or
+           waterway_rules.json: then the rule's source), not OSM; fields 9-13 only where a limit
+           rule applies (waterway_rules.json, since 1.5.5; older apps ignore them)
   "bridges": [[lon*1e6, lat*1e6, edge, name, ref, clearance_m or null, width_m or null, movable 0/1, "osm"|"fis",
                (FIS only:) [[clearance, width, movable, other clearance], ...] per opening, reference level,
                [phone, [VHF channels], remote 0/1, note, operating times id, authority, authority phone] or null], ...]
+  "locks": [[lon*1e6, lat*1e6, [edges], name, [phone, [VHF channels], remote 0/1, note, operating times id, authority,
+             authority phone] or null, [[length_m, width_m, depth over the sill_m], ...] per chamber, reference level], ...]
+           (FIS, since 1.5.5; older apps ignore it)
   "optimes": {id: [note, [[start MMDD, end MMDD, [[days bits Mon..Sun+holiday, from min, to min, how, note], ...]], ...]]}
              clearance/width/movable: the lowest clearance, the widest opening, whether one opens
 }
@@ -290,6 +296,56 @@ def add_fis(net, path):
     print(f"FIS: {matched} bridges onto OSM bridges, {added} added; {len(net['optimes'])} operating schedules")
 
 
+def add_locks(net, path):
+    """FIS locks onto the stretches through them: every stretch that enters the lock's outline
+    (FIS draws it around all its chambers; OSM often has a stretch per chamber, side by side),
+    else the nearest stretch within 80 m of its middle."""
+    data = json.load(open(path))
+    locks, optimes = data.get("locks") or [], data.get("optimes") or {}
+    shapes = net.get("_shapes")
+    if shapes is None:
+        add_bridges_shapes(net)
+        shapes = net["_shapes"]
+    cell = 0.01
+    grid = {}
+    for k, pts in enumerate(shapes):
+        for x, y in pts:
+            grid.setdefault((int(x // cell), int(y // cell)), set()).add(k)
+    out = []
+    times = net.setdefault("optimes", {})
+    for lk in locks:
+        lon, lat, name, info, chambers, level = lk[:6]
+        ring = [tuple(p) for p in (lk[6] if len(lk) > 6 else [])]
+        ks = set()
+        gx, gy = int(lon // cell), int(lat // cell)
+        for ix in (gx - 1, gx, gx + 1):
+            for iy in (gy - 1, gy, gy + 1):
+                ks |= grid.get((ix, iy), set())
+        through = []
+        if len(ring) >= 4:
+            sides = list(zip(ring, ring[1:] + ring[:1]))
+            poly = {"type": "Polygon", "coordinates": [ring]}
+            for k in sorted(ks):
+                pts = shapes[k]
+                if any(inside(p, poly) for p in pts) or any(
+                        seg_cross(pts[i - 1], pts[i], a, b) for i in range(1, len(pts)) for a, b in sides):
+                    through.append(k)
+        if not through:
+            best = None
+            for k in ks:
+                r = nearest_on_edges([shapes[k]], (lon, lat), 80)
+                if r and (best is None or r[3] < best[1]):
+                    best = (k, r[3])
+            if not best:
+                continue
+            through = [best[0]]
+        if info and info[4] and optimes.get(info[4]):
+            times[info[4]] = optimes[info[4]]
+        out.append([round(lon * 1e6), round(lat * 1e6), through, name, info, chambers, level])
+    net["locks"] = out
+    print(f"FIS: {len(out)} of {len(locks)} locks on the network; {len(times)} operating schedules in all")
+
+
 def add_bridges_shapes(net):
     nodes, edges = net["nodes"], net["edges"]
     shapes = []
@@ -408,8 +464,129 @@ def add_speed_rules(net, rules_path, areas_path):
     print(f"speed rules: {n} stretches given a rule speed")
 
 
+def add_limit_rules(net, path):
+    """Limits by local rule (tools/waterway_rules.json): per waterway in a box or between two
+    points along it, into a copy of the waterway entry; lock notes onto FIS locks."""
+    rules = json.load(open(path))["rules"]
+    nodes, edges, ways = net["nodes"], net["edges"], net["ways"]
+    shapes = net.get("_shapes")
+    if shapes is None:
+        add_bridges_shapes(net)
+        shapes = net["_shapes"]
+
+    def mid(k):
+        pts = shapes[k]
+        return pts[len(pts) // 2]
+
+    def between(cand, a, b):
+        """the edges of cand on the shortest way from point a to point b over them"""
+        ea = eb = None
+        for p, which in ((a, "a"), (b, "b")):
+            best = None
+            for k in cand:
+                r = nearest_on_edges([shapes[k]], p, 500)
+                if r and (best is None or r[3] < best[1]):
+                    best = (k, r[3])
+            if not best:
+                return []
+            if which == "a":
+                ea = best[0]
+            else:
+                eb = best[0]
+        if ea == eb:
+            return [ea]
+        adj = {}
+        for k in cand:
+            x, y, length = edges[k][0], edges[k][1], edges[k][2]
+            adj.setdefault(x, []).append((y, length, k))
+            adj.setdefault(y, []).append((x, length, k))
+        import heapq
+        best_path = None
+        for s0 in (edges[ea][0], edges[ea][1]):
+            dist, prev, todo = {s0: 0.0}, {}, [(0.0, s0)]
+            while todo:
+                d, u = heapq.heappop(todo)
+                if d > dist.get(u, 1e18):
+                    continue
+                for v, length, k in adj.get(u, []):
+                    if d + length < dist.get(v, 1e18):
+                        dist[v] = d + length
+                        prev[v] = (u, k)
+                        heapq.heappush(todo, (dist[v], v))
+            for t in (edges[eb][0], edges[eb][1]):
+                if t in dist and (best_path is None or dist[t] < best_path[0]):
+                    path, u = [], t
+                    while u != s0:
+                        u, k = prev[u]
+                        path.append(k)
+                    best_path = (dist[t], path)
+        return sorted(set((best_path[1] if best_path else []) + [ea, eb])) if best_path else []
+
+    by_name = {}
+    for k, e in enumerate(edges):
+        by_name.setdefault(ways[e[3]][0], []).append(k)
+    copy_of, n, missing = {}, 0, []
+    for ri, r in enumerate(rules):
+        if "lock" in r:
+            hit = [lk for lk in net.get("locks", []) if lk[3] == r["lock"]]
+            for lk in hit:
+                info = lk[4] or ["", [], 0, "", None, "", ""]
+                info[3] = (info[3] + "\n" if info[3] else "") + r["note"]
+                lk[4] = info
+            if not hit:
+                missing.append(r["lock"])
+            continue
+        cand = by_name.get(r["name"], [])
+        if "box" in r:
+            w0, s0, e0, n0 = r["box"]
+            cand = [k for k in cand if w0 <= mid(k)[0] <= e0 and s0 <= mid(k)[1] <= n0]
+        if "from" in r:
+            cand = between(cand, r["from"], r["to"])
+        if not cand:
+            missing.append(r["name"])
+            continue
+        for k in cand:
+            e = edges[k]
+            key = (e[3], ri)
+            if key not in copy_of:
+                w = (ways[e[3]] + [""] * 13)[:13]
+                if r.get("maxdraft") is not None:
+                    have = WaterNetLen(w[6])
+                    w[6] = "%g" % (r["maxdraft"] if have is None else min(have, r["maxdraft"]))
+                if r.get("depth") is not None:
+                    w[4] = "%g" % r["depth"]
+                if r.get("speed") is not None and (not w[2] or w[7]):   # none in OSM, or a general rule's
+                    w[2], w[7] = "%g" % r["speed"], r["src"]
+                w[7] = w[7] or None
+                w[8] = r.get("maxbeam")
+                w[9] = r.get("maxlength")
+                note = r.get("note") or (r["src"] + ".")
+                if r.get("fairway") is not None:
+                    note += " Fairway kept free: %g m." % r["fairway"]
+                w[10] = note
+                w[11] = r.get("alt")
+                w[12] = r.get("level") or None
+                copy_of[key] = len(ways)
+                ways.append(w)
+            e[3] = copy_of[key]
+            n += 1
+    print(f"limit rules: {n} stretches given limits by {len(rules)} rules" + (f"; not found: {', '.join(missing)}" if missing else ""))
+
+
+def WaterNetLen(v):
+    """a length in metres from an OSM-style value ("2.5", "2,5 m"), or None"""
+    try:
+        return float(str(v).replace(",", ".").replace("m", "").strip())
+    except ValueError:
+        return None
+
+
 def main(argv):
-    fis = rules = areas = None
+    fis = rules = areas = limits = None
+    if "--rules" in argv:
+        i = argv.index("--rules")
+        limits = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
     if "--fis" in argv:
         i = argv.index("--fis")
         fis = argv[i + 1]
@@ -430,15 +607,18 @@ def main(argv):
         add_bridges(net, argv[2])
     if fis:
         add_fis(net, fis)
+        add_locks(net, fis)
     if rules and areas:
         add_speed_rules(net, rules, areas)
+    if limits:
+        add_limit_rules(net, limits)
     net.pop("_shapes", None)
     data = json.dumps(net, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     with gzip.open(argv[1], "wb", compresslevel=9) as f:
         f.write(data)
     oneway = sum(1 for e in net["edges"] if e[4])
     print(f"{len(net['nodes']) // 2} junctions, {len(net['edges'])} edges ({oneway} one-way), "
-          f"{len(net['ways'])} waterways, {len(net['bridges'])} bridges "
+          f"{len(net['ways'])} waterways, {len(net['bridges'])} bridges, {len(net.get('locks', []))} locks "
           f"({sum(1 for b in net['bridges'] if b[5] is not None)} with a clearance); {len(data) / 1e6:.1f} MB json -> {argv[1]}")
 
 

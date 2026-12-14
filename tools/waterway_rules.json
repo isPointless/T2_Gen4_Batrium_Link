@@ -1,0 +1,1586 @@
+{
+ "about": "Limits by local rule, by hand from the authorities' own lists (docs/SOURCES.md), applied by tools/make_waterways.py --rules. A rule with a name applies to the stretches of that waterway (OSM name) inside 'box' [west, south, east, north], or along the waterway between the points 'from' and 'to' ([lon, lat]; the shortest way over that waterway's stretches). Values: maxdraft, maxlength, maxbeam (the largest boat allowed, m), depth (water depth, m, at 'level': named in the app, e.g. Amsterdam's canal level NAP -0.40 m), speed (km/h: used where OpenStreetMap has none, and over a municipality's general rule), fairway (the strip kept free, m: shown, not checked), alt (another set of limits a boat may meet instead: maxdraft, maxlength, maxbeam), note. A rule with 'lock' adds its note to that FIS lock. Where an authority splits a waterway at a point nobody publishes, the stricter limits apply to all of it and the note gives both.",
+ "rules": [
+  {
+   "src": "AGV",
+   "name": "Angstel",
+   "box": [
+    4.94,
+    52.2,
+    5.02,
+    52.29
+   ],
+   "maxdraft": 1.1,
+   "maxlength": 12,
+   "maxbeam": 3.2,
+   "speed": 6,
+   "fairway": 9.6,
+   "note": "AGV: northern part 1.10 m draft, 12 m long, 3.2 m wide, 6 km/h; southern part 1.50 m, 28 m, 5.5 m, 9 km/h. Where the parts meet is not published: the northern limits are used for all of it."
+  },
+  {
+   "src": "AGV",
+   "name": "Bijleveld",
+   "box": [
+    4.89,
+    52.13,
+    4.97,
+    52.21
+   ],
+   "maxdraft": 1.1,
+   "maxlength": 14,
+   "maxbeam": 3.6,
+   "speed": 6,
+   "fairway": 16,
+   "note": "AGV: Bijleveld (Grote Heicop - Geer)."
+  },
+  {
+   "src": "AGV",
+   "name": "Bullewijk",
+   "box": [
+    4.88,
+    52.26,
+    4.95,
+    52.31
+   ],
+   "maxdraft": 1.1,
+   "maxlength": 15,
+   "maxbeam": 4.5,
+   "speed": 9,
+   "fairway": 15
+  },
+  {
+   "src": "AGV",
+   "name": "Gaasp",
+   "box": [
+    4.97,
+    52.29,
+    5.03,
+    52.33
+   ],
+   "maxdraft": 2.1,
+   "maxlength": 52,
+   "maxbeam": 7.5,
+   "speed": 9,
+   "fairway": 21
+  },
+  {
+   "src": "AGV",
+   "name": "Geer",
+   "box": [
+    4.88,
+    52.14,
+    4.93,
+    52.19
+   ],
+   "maxdraft": 1.1,
+   "maxlength": 14,
+   "maxbeam": 3.6,
+   "speed": 6,
+   "fairway": 10.6
+  },
+  {
+   "src": "AGV",
+   "name": "Gein",
+   "box": [
+    4.96,
+    52.26,
+    5.03,
+    52.32
+   ],
+   "maxdraft": 0.7,
+   "maxlength": 8.5,
+   "maxbeam": 2.6,
+   "speed": 6,
+   "fairway": 10
+  },
+  {
+   "src": "AGV",
+   "name": "Nauwe Gein",
+   "box": [
+    4.96,
+    52.26,
+    5.0,
+    52.29
+   ],
+   "maxdraft": 0.7,
+   "maxlength": 8.5,
+   "maxbeam": 2.6,
+   "speed": 6,
+   "fairway": 7.8
+  },
+  {
+   "src": "AGV",
+   "name": "Geuzensloot",
+   "box": [
+    4.93,
+    52.2,
+    5.01,
+    52.24
+   ],
+   "maxdraft": 1.5,
+   "maxlength": 28,
+   "maxbeam": 5.5,
+   "speed": 9,
+   "fairway": 17,
+   "note": "AGV lists the outer, eastern part (Geuzensloot-buiten): 1.50 m draft, 28 m, 5.5 m, 9 km/h. The other parts are not listed."
+  },
+  {
+   "src": "AGV",
+   "name": "Grote Heicop",
+   "box": [
+    4.95,
+    52.15,
+    5.02,
+    52.19
+   ],
+   "maxdraft": 1.1,
+   "maxlength": 14,
+   "maxbeam": 3.6,
+   "speed": 6,
+   "fairway": 10.8
+  },
+  {
+   "src": "AGV",
+   "name": "Heinoomsvaart",
+   "from": [
+    4.886834,
+    52.16459
+   ],
+   "to": [
+    4.903,
+    52.19
+   ],
+   "maxdraft": 1.1,
+   "maxlength": 12,
+   "maxbeam": 3.2,
+   "speed": 6,
+   "fairway": 9.6,
+   "note": "AGV: Heinoomsvaart-binnen (Oudhuizersluis - Ringvaart Groot-Mijdrecht)."
+  },
+  {
+   "src": "AGV",
+   "name": "Heinoomsvaart",
+   "from": [
+    4.86,
+    52.155
+   ],
+   "to": [
+    4.886834,
+    52.16459
+   ],
+   "maxdraft": 1.1,
+   "maxlength": 14,
+   "maxbeam": 3.6,
+   "speed": 6,
+   "fairway": 16,
+   "note": "AGV: Heinoomsvaart-buiten (Kromme Mijdrecht - Geer)."
+  },
+  {
+   "src": "AGV",
+   "name": "Holendrecht",
+   "box": [
+    4.91,
+    52.26,
+    4.98,
+    52.3
+   ],
+   "maxdraft": 1.1,
+   "maxlength": 12,
+   "maxbeam": 4.0,
+   "speed": 6,
+   "fairway": 15
+  },
+  {
+   "src": "AGV",
+   "name": "Kerkvaart",
+   "box": [
+    4.8,
+    52.2,
+    4.86,
+    52.23
+   ],
+   "maxdraft": 1.0,
+   "maxlength": 12,
+   "maxbeam": 3.2,
+   "speed": 6,
+   "fairway": 12,
+   "note": "AGV: Kerkvaart (polder Groot Mijdrecht)."
+  },
+  {
+   "src": "AGV",
+   "name": "Kromme Mijdrecht",
+   "box": [
+    4.79,
+    52.15,
+    4.89,
+    52.24
+   ],
+   "maxdraft": 2.1,
+   "maxlength": 52,
+   "maxbeam": 6.6,
+   "speed": 9,
+   "fairway": 21
+  },
+  {
+   "src": "AGV",
+   "name": "Grecht",
+   "box": [
+    4.84,
+    52.1,
+    4.89,
+    52.14
+   ],
+   "maxdraft": 1.5,
+   "maxlength": 20,
+   "maxbeam": 4.0,
+   "speed": 9,
+   "fairway": 12,
+   "note": "AGV: Kollensloot - Grecht."
+  },
+  {
+   "src": "AGV",
+   "name": "Muidertrekvaart",
+   "box": [
+    4.95,
+    52.32,
+    5.06,
+    52.35
+   ],
+   "maxdraft": 1.1,
+   "maxlength": 12,
+   "maxbeam": 4.0,
+   "speed": 6,
+   "fairway": 12
+  },
+  {
+   "src": "AGV",
+   "name": "Naardertrekvaart",
+   "box": [
+    5.07,
+    52.29,
+    5.16,
+    52.33
+   ],
+   "maxdraft": 1.1,
+   "maxlength": 12,
+   "maxbeam": 4.0,
+   "speed": 6,
+   "fairway": 15
+  },
+  {
+   "src": "AGV",
+   "name": "Nieuwe Wetering",
+   "box": [
+    4.98,
+    52.19,
+    5.02,
+    52.21
+   ],
+   "maxdraft": 1.5,
+   "maxlength": 12,
+   "maxbeam": 3.2,
+   "speed": 6,
+   "fairway": 9.6,
+   "note": "AGV: Nieuwe Wetering West 1.50 m draft, 28 m long, 5.5 m wide, 9 km/h; Oost 1.50 m, 12 m, 3.2 m, 6 km/h. Where they meet is not published: the eastern limits are used for all of it."
+  },
+  {
+   "src": "AGV",
+   "name": "Oude Waver",
+   "box": [
+    4.88,
+    52.24,
+    4.93,
+    52.27
+   ],
+   "maxdraft": 1.0,
+   "maxlength": 12,
+   "maxbeam": 3.2,
+   "speed": 6,
+   "fairway": 9.6
+  },
+  {
+   "src": "AGV",
+   "name": "Ringvaart",
+   "box": [
+    4.83,
+    52.185,
+    4.93,
+    52.225
+   ],
+   "maxdraft": 1.0,
+   "maxlength": 12,
+   "maxbeam": 3.2,
+   "speed": 6,
+   "fairway": 12,
+   "note": "AGV: Ringvaart Groot Mijdrecht."
+  },
+  {
+   "src": "AGV",
+   "name": "Smal Weesp",
+   "from": [
+    5.016,
+    52.305
+   ],
+   "to": [
+    5.025,
+    52.3085
+   ],
+   "maxdraft": 2.1,
+   "maxlength": 52,
+   "maxbeam": 7.5,
+   "speed": 6,
+   "fairway": 21,
+   "note": "AGV: Smalweesp (Amsterdam-Rijnkanaal - Aquamarin)."
+  },
+  {
+   "src": "AGV",
+   "name": "Smal Weesp",
+   "from": [
+    5.025,
+    52.3085
+   ],
+   "to": [
+    5.043,
+    52.309
+   ],
+   "maxdraft": 2.1,
+   "maxlength": 38,
+   "maxbeam": 6.6,
+   "speed": 6,
+   "fairway": 19.8,
+   "note": "AGV: Smalweesp (Aquamarin - Vecht)."
+  },
+  {
+   "src": "AGV",
+   "name": "Vecht",
+   "from": [
+    5.06922,
+    52.33025
+   ],
+   "to": [
+    5.047707,
+    52.243545
+   ],
+   "maxdraft": 2.1,
+   "maxlength": 52,
+   "maxbeam": 7.5,
+   "speed": 9,
+   "fairway": 21,
+   "note": "AGV: Vecht (Muiden - Sluis 't Hemeltje)."
+  },
+  {
+   "src": "AGV",
+   "name": "Vecht",
+   "from": [
+    5.047707,
+    52.243545
+   ],
+   "to": [
+    5.022222,
+    52.202367
+   ],
+   "maxdraft": 1.9,
+   "maxlength": 25,
+   "maxbeam": 5.5,
+   "speed": 6,
+   "fairway": 17,
+   "alt": [
+    1.3,
+    39,
+    6.6
+   ],
+   "note": "AGV: Vecht ('t Hemeltje - Mijndense Sluis); boats drawing at most 1.30 m: up to 39 m long and 6.6 m wide. At Vreeland (Korenmolen de Ruiter - Van Leerbrug) the fairway is 13 m."
+  },
+  {
+   "src": "AGV",
+   "name": "Vecht",
+   "from": [
+    5.022222,
+    52.202367
+   ],
+   "to": [
+    5.114475,
+    52.097856
+   ],
+   "maxdraft": 1.5,
+   "maxlength": 25,
+   "maxbeam": 5.5,
+   "speed": 6,
+   "fairway": 17,
+   "alt": [
+    1.3,
+    39,
+    6.6
+   ],
+   "note": "AGV: Vecht (Mijndense Sluis - Weerdsluis); boats drawing at most 1.30 m: up to 39 m long and 6.6 m wide."
+  },
+  {
+   "src": "AGV",
+   "name": "Singelgracht",
+   "box": [
+    5.055,
+    52.32,
+    5.075,
+    52.335
+   ],
+   "maxdraft": 2.1,
+   "maxlength": 52,
+   "maxbeam": 7.5,
+   "speed": 9,
+   "fairway": 21,
+   "note": "AGV: Singelgracht in Muiden (Weesperpoortsluis - Vecht)."
+  },
+  {
+   "src": "AGV",
+   "name": "Waver",
+   "box": [
+    4.9,
+    52.25,
+    4.96,
+    52.29
+   ],
+   "maxdraft": 1.1,
+   "maxlength": 14,
+   "maxbeam": 3.6,
+   "speed": 6,
+   "fairway": 10.8
+  },
+  {
+   "src": "AGV",
+   "name": "Weespertrekvaart",
+   "box": [
+    4.9,
+    52.3,
+    5.05,
+    52.36
+   ],
+   "maxdraft": 2.1,
+   "maxlength": 52,
+   "maxbeam": 7.5,
+   "speed": 9,
+   "fairway": 21
+  },
+  {
+   "src": "AGV",
+   "name": "Winkel",
+   "box": [
+    4.92,
+    52.24,
+    4.99,
+    52.28
+   ],
+   "maxdraft": 1.1,
+   "maxlength": 14,
+   "maxbeam": 3.6,
+   "speed": 6,
+   "fairway": 10.8,
+   "note": "AGV: Winkel (between the Waver and the Proosdijersluis)."
+  },
+  {
+   "src": "AGV",
+   "lock": "Groote Zeesluis Muiden",
+   "note": "AGV: Oostsluis max. 45 m long; draft at most 2.10 m (beam under 6.5 m), 1.95 m (6.5-7 m), 1.80 m (7-7.5 m). Middensluis: 37 m long, 6.3 m wide, 2.10 m draft."
+  },
+  {
+   "src": "AGV",
+   "lock": "Vechtsluis",
+   "note": "AGV: Vechtsluis Maarssen: boats up to 39 m long, 5.5 m wide, 1.50 m draft; fairway 6.5 m."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Westerkanaal",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 2.6,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 9.5,
+   "maxlength": 80,
+   "note": "Amsterdam profile A1: boats up to 9.5 m wide and 80 m long; profile 30 m wide, its bottom at NAP -3.00 m: 2.6 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Kattensloot",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 2.6,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 9.5,
+   "maxlength": 80,
+   "note": "Amsterdam profile A1: boats up to 9.5 m wide and 80 m long; profile 30 m wide, its bottom at NAP -3.00 m: 2.6 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Kostverlorenvaart",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 2.6,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 9.5,
+   "maxlength": 80,
+   "note": "Amsterdam profile A1: boats up to 9.5 m wide and 80 m long; profile 30 m wide, its bottom at NAP -3.00 m: 2.6 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Westerdok",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 2.35,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 7.2,
+   "maxlength": 67,
+   "note": "Amsterdam profile A2: boats up to 7.2 m wide and 67 m long; profile 24 m wide, its bottom at NAP -2.75 m: 2.35 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Oudeschans",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 2.35,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 7.2,
+   "maxlength": 67,
+   "note": "Amsterdam profile A2: boats up to 7.2 m wide and 67 m long; profile 24 m wide, its bottom at NAP -2.75 m: 2.35 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Zwanenburgwal",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 2.35,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 7.2,
+   "maxlength": 67,
+   "note": "Amsterdam profile A2: boats up to 7.2 m wide and 67 m long; profile 24 m wide, its bottom at NAP -2.75 m: 2.35 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Nieuwe Herengracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 2.35,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 7.2,
+   "maxlength": 67,
+   "note": "Amsterdam profile A2: boats up to 7.2 m wide and 67 m long; profile 24 m wide, its bottom at NAP -2.75 m: 2.35 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Dijksgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 2.35,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 7.2,
+   "maxlength": 67,
+   "note": "Amsterdam profile A2: boats up to 7.2 m wide and 67 m long; profile 24 m wide, its bottom at NAP -2.75 m: 2.35 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Lozingskanaal",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 2.35,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 7.2,
+   "maxlength": 67,
+   "note": "Amsterdam profile A2: boats up to 7.2 m wide and 67 m long; profile 24 m wide, its bottom at NAP -2.75 m: 2.35 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Oosterdok",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 2.35,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 7.2,
+   "maxlength": 67,
+   "note": "Amsterdam profile A2+: boats up to 7.2 m wide and 67 m long; profile 50 m wide, its bottom at NAP -2.75 m: 2.35 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Haarlemmervaart",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Oostelijk Marktkanaal",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Hugo de Grootgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Bilderdijkgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Jacob van Lennepkanaal",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Prinsengracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Keizersgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Herengracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Singel",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Leliegracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Lauriergracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Leidsegracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Rokin",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Damrak",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Oudezijds Voorburgwal",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Kloveniersburgwal",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Geldersekade",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Waalseilandgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Uilenburgergracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Nieuwe Keizersgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Nieuwe Achtergracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Plantage Muidergracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Entrepotdok",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Kattenburgervaart",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Oostenburgervaart",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Boerenwetering",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Le Mairegracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Van Noordtgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Zoutkeetsgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Prinseneilandsgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Realengracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Bickersgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Eilandsgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Buiksloterkanaal",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Open Havenfront",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Singelgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Lijnbaansgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Brouwersgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Reguliersgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Recht Boomssloot",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.0,
+   "maxlength": 18,
+   "note": "Amsterdam profile C: boats up to 4 m wide and 18 m long; profile 12 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Raamgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.0,
+   "maxlength": 18,
+   "note": "Amsterdam profile C: boats up to 4 m wide and 18 m long; profile 12 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Bloemgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.0,
+   "maxlength": 18,
+   "note": "Amsterdam profile C: boats up to 4 m wide and 18 m long; profile 12 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Da Costagracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.0,
+   "maxlength": 18,
+   "note": "Amsterdam profile C: boats up to 4 m wide and 18 m long; profile 12 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Nieuwe Prinsengracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.0,
+   "maxlength": 18,
+   "note": "Amsterdam profile C: boats up to 4 m wide and 18 m long; profile 12 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Oudezijds Achterburgwal",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.4,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 3.75,
+   "maxlength": 14,
+   "note": "Amsterdam profile E: boats up to 3.75 m wide and 14 m long; profile 10 m wide, its bottom at NAP -1.80 m: 1.4 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Groenburgwal",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.4,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 3.75,
+   "maxlength": 14,
+   "note": "Amsterdam profile E: boats up to 3.75 m wide and 14 m long; profile 10 m wide, its bottom at NAP -1.80 m: 1.4 m of water at the canal level (NAP -0.40 m)."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Krom Boomssloot",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.4,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 3.75,
+   "maxlength": 14,
+   "note": "Amsterdam profile E®: boats up to 3.75 m wide and 14 m long; profile 10 m wide, its bottom at NAP -1.80 m: 1.4 m of water at the canal level (NAP -0.40 m). (E®: marked separately on the map, same limits as E.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Egelantiersgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.4,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 3.75,
+   "maxlength": 14,
+   "note": "Amsterdam profile E®: boats up to 3.75 m wide and 14 m long; profile 10 m wide, its bottom at NAP -1.80 m: 1.4 m of water at the canal level (NAP -0.40 m). (E®: marked separately on the map, same limits as E.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Blauwburgwal",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.4,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 3.75,
+   "maxlength": 14,
+   "note": "Amsterdam profile E®: boats up to 3.75 m wide and 14 m long; profile 10 m wide, its bottom at NAP -1.80 m: 1.4 m of water at the canal level (NAP -0.40 m). (E®: marked separately on the map, same limits as E.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Looiersgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.4,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 3.75,
+   "maxlength": 14,
+   "note": "Amsterdam profile E®: boats up to 3.75 m wide and 14 m long; profile 10 m wide, its bottom at NAP -1.80 m: 1.4 m of water at the canal level (NAP -0.40 m). (E®: marked separately on the map, same limits as E.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Passeerdersgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.4,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 3.75,
+   "maxlength": 14,
+   "note": "Amsterdam profile E®: boats up to 3.75 m wide and 14 m long; profile 10 m wide, its bottom at NAP -1.80 m: 1.4 m of water at the canal level (NAP -0.40 m). (E®: marked separately on the map, same limits as E.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Spiegelgracht",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.4,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 3.75,
+   "maxlength": 14,
+   "note": "Amsterdam profile E®: boats up to 3.75 m wide and 14 m long; profile 10 m wide, its bottom at NAP -1.80 m: 1.4 m of water at the canal level (NAP -0.40 m). (E®: marked separately on the map, same limits as E.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Wittenburgervaart",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m). The northern part, toward the Dijksgracht, is A2 (wider); where it changes is not marked: the stricter B is used for all of it."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Nieuwe Vaart",
+   "box": [
+    4.84,
+    52.345,
+    4.97,
+    52.4
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m). The western part, by the Oosterdok, is A2 (wider); where it changes is not marked: the stricter B is used for all of it."
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Brouwersgracht",
+   "from": [
+    4.881683,
+    52.384181
+   ],
+   "to": [
+    4.88843,
+    52.380518
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.0,
+   "maxlength": 18,
+   "note": "Amsterdam profile C: boats up to 4 m wide and 18 m long; profile 12 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m). (Its western part, to the Prinsengracht.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Kostverlorenvaart",
+   "from": [
+    4.881073,
+    52.385713
+   ],
+   "to": [
+    4.873859,
+    52.380443
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.0,
+   "maxlength": 18,
+   "note": "Amsterdam profile C: boats up to 4 m wide and 18 m long; profile 12 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m). (Its northern part, Haarlemmervaart - Kattensloot.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Singelgracht",
+   "from": [
+    4.8825,
+    52.3846
+   ],
+   "to": [
+    4.879547,
+    52.381901
+   ],
+   "depth": 2.6,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 9.5,
+   "maxlength": 80,
+   "note": "Amsterdam profile A1: boats up to 9.5 m wide and 80 m long; profile 30 m wide, its bottom at NAP -3.00 m: 2.6 m of water at the canal level (NAP -0.40 m). (By the Haarlemmerplein, to the Kattensloot.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Lijnbaansgracht",
+   "from": [
+    4.882986,
+    52.383583
+   ],
+   "to": [
+    4.876901,
+    52.373852
+   ],
+   "depth": 1.4,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 3.75,
+   "maxlength": 14,
+   "note": "Amsterdam profile E: boats up to 3.75 m wide and 14 m long; profile 10 m wide, its bottom at NAP -1.80 m: 1.4 m of water at the canal level (NAP -0.40 m). (In the Jordaan, Brouwersgracht - Bloemgracht; marked E® between the Egelantiersgracht and the Bloemgracht.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Reguliersgracht",
+   "from": [
+    4.896087,
+    52.361612
+   ],
+   "to": [
+    4.896143,
+    52.359726
+   ],
+   "depth": 1.4,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 3.75,
+   "maxlength": 14,
+   "note": "Amsterdam profile E®: boats up to 3.75 m wide and 14 m long; profile 10 m wide, its bottom at NAP -1.80 m: 1.4 m of water at the canal level (NAP -0.40 m). (Between the Prinsengracht and the Lijnbaansgracht.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Amstel",
+   "from": [
+    4.901207,
+    52.36578
+   ],
+   "to": [
+    4.9055,
+    52.3555
+   ],
+   "depth": 2.35,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 7.2,
+   "maxlength": 67,
+   "note": "Amsterdam profile A2+: boats up to 7.2 m wide and 67 m long; profile 50 m wide, its bottom at NAP -2.75 m: 2.35 m of water at the canal level (NAP -0.40 m). (From the Herengracht, by the Blauwbrug, past the Singelgracht.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Amstel",
+   "from": [
+    4.893994,
+    52.367361
+   ],
+   "to": [
+    4.898466,
+    52.367328
+   ],
+   "depth": 1.8,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 4.25,
+   "maxlength": 20,
+   "note": "Amsterdam profile B: boats up to 4.25 m wide and 20 m long; profile 13 m wide, its bottom at NAP -2.20 m: 1.8 m of water at the canal level (NAP -0.40 m). (The Binnen-Amstel, Rokin - Zwanenburgwal.)"
+  },
+  {
+   "src": "Amsterdam",
+   "name": "Amstel",
+   "from": [
+    4.898466,
+    52.367328
+   ],
+   "to": [
+    4.901207,
+    52.36578
+   ],
+   "depth": 2.35,
+   "level": "the canal level (NAP -0.40 m)",
+   "maxbeam": 7.2,
+   "maxlength": 67,
+   "note": "Amsterdam profile A2: boats up to 7.2 m wide and 67 m long; profile 24 m wide, its bottom at NAP -2.75 m: 2.35 m of water at the canal level (NAP -0.40 m). (The Binnen-Amstel, Zwanenburgwal - Herengracht.)"
+  }
+ ]
+}

@@ -37,7 +37,7 @@ class WaterNet {
     constructor(jsons) {
         const list = Array.isArray(jsons) ? jsons : [jsons];
         /* join the networks: the same point (1e-6 degrees) is the same node */
-        const keyOf = new Map(), lon = [], lat = [], edges = [], ways = [], bridges = [];
+        const keyOf = new Map(), lon = [], lat = [], edges = [], ways = [], bridges = [], locks = [];
         this.optimes = {};                       /* operating times of bridges, by FIS id */
         for (const j of list) {
             const map = new Int32Array(j.nodes.length / 2);
@@ -62,14 +62,30 @@ class WaterNet {
                     info: Array.isArray(b[11]) ? { phone: b[11][0], vhf: b[11][1] || [], remote: !!b[11][2], note: b[11][3],
                         times: b[11][4], authority: b[11][5], authorityPhone: b[11][6] } : null });
             }
+            /* locks (FIS, files since 1.5.5): the stretches through them (a stretch per chamber,
+             * often), their service like a bridge's, and per chamber its length, gate width and
+             * depth over the sill (m, null = unknown) */
+            for (const l of j.locks || []) {
+                const n = (v) => (v === undefined || v === null ? null : v);
+                locks.push({ lon: l[0] / 1e6, lat: l[1] / 1e6, edges: (Array.isArray(l[2]) ? l[2] : [l[2]]).map((k) => k + e0), name: l[3] || '',
+                    info: Array.isArray(l[4]) ? { phone: l[4][0], vhf: l[4][1] || [], remote: !!l[4][2], note: l[4][3],
+                        times: l[4][4], authority: l[4][5], authorityPhone: l[4][6] } : null,
+                    chambers: (l[5] || []).map((c) => ({ length: n(c[0]), width: n(c[1]), depth: n(c[2]) })), level: l[6] || '' });
+            }
         }
         this.ways = ways;
         this.bridges = bridges;
+        this.locks = locks;
+        this.edgeLocks = new Map();
+        locks.forEach((l, i) => l.edges.forEach((k) => { if (!this.edgeLocks.has(k)) this.edgeLocks.set(k, []); this.edgeLocks.get(k).push(i); }));
         this.overrides = new Map();
         this.edgeBridges = new Map();
         bridges.forEach((b, i) => { if (!this.edgeBridges.has(b.edge)) this.edgeBridges.set(b.edge, []); this.edgeBridges.get(b.edge).push(i); });
-        /* limits per waterway in metres (NaN = unknown): [width, depth, maxheight, maxdraft] */
-        this.limits = ways.map((w) => [WaterNet.len(w[3]), WaterNet.len(w[4]), WaterNet.len(w[5]), WaterNet.len(w[6])]);
+        /* limits per waterway in metres (NaN = unknown): [width, depth, maxheight, maxdraft, maxbeam,
+         * maxlength, alt] (maxbeam, maxlength, alt: a local rule's, files since 1.5.5; alt = another
+         * set of limits a boat may meet instead: [maxdraft, maxlength, maxbeam]) */
+        this.limits = ways.map((w) => [WaterNet.len(w[3]), WaterNet.len(w[4]), WaterNet.len(w[5]), WaterNet.len(w[6]),
+            WaterNet.len(w[8]), WaterNet.len(w[9]), Array.isArray(w[11]) ? w[11].map(WaterNet.len) : null]);
         this.date = list.map((j) => j.date).filter(Boolean).sort()[0] || '';
         this.n = lon.length;
         this.lon = Float64Array.from(lon); this.lat = Float64Array.from(lat);
@@ -163,6 +179,27 @@ class WaterNet {
         return out;
     }
 
+    /** why the boat doesn't fit a lock (no chamber wide and deep enough), or null (fits or
+     *  unknown): { kind: 'lockwidth' | 'lockdepth', limit } */
+    lockIssue(l, boat) {
+        const ch = l.chambers;
+        if (!ch.length) return null;
+        const wideOk = (c) => !(boat.beam > 0 && c.width !== null && c.width < boat.beam);
+        const deepOk = (c) => !(boat.draft > 0 && c.depth !== null && c.depth < boat.draft);
+        const longOk = (c) => !(boat.length > 0 && c.length !== null && c.length < boat.length);
+        if (ch.some((c) => wideOk(c) && deepOk(c) && longOk(c))) return null;
+        const max = (f) => Math.max(...ch.map((c) => (c[f] === null ? -1 : c[f])));
+        return !ch.some(wideOk) ? { kind: 'lockwidth', limit: max('width') } : !ch.some(longOk) ? { kind: 'locklength', limit: max('length') }
+            : { kind: 'lockdepth', limit: max('depth') };
+    }
+
+    /** the nearest lock within max metres of p: index or -1 */
+    nearestLock(p, max) {
+        let best = -1, bd = max;
+        this.locks.forEach((l, i) => { const d = geoMeters(p, [l.lon, l.lat]); if (d < bd) { bd = d; best = i; } });
+        return best;
+    }
+
     /** reasons the boat may not fit through edge k ([] = fine or unknown) */
     edgeIssues(k, boat) {
         const [width, depth, height, maxdraft] = this.limits[this.edges[k][3]], out = [];
@@ -170,8 +207,18 @@ class WaterNet {
             const x = this.bridgeIssue(this.bridges[i], boat);
             if (x) out.push({ ...x, bridge: i });
         }
+        for (const i of this.edgeLocks.get(k) || []) {
+            const x = this.lockIssue(this.locks[i], boat);
+            if (x) out.push({ ...x, lock: i });
+        }
         if (boat.draft > 0 && depth > 0 && depth < boat.draft) out.push({ kind: 'depth', limit: depth });
-        if (boat.draft > 0 && maxdraft > 0 && maxdraft < boat.draft) out.push({ kind: 'draft', limit: maxdraft });
+        /* a rule's boat limits: draft, beam, length; met by its other set (alt) instead is fine too */
+        const [, , , , maxbeam, maxlength, alt] = this.limits[this.edges[k][3]], rule = [];
+        if (boat.draft > 0 && maxdraft > 0 && maxdraft < boat.draft) rule.push({ kind: 'draft', limit: maxdraft });
+        if (boat.beam > 0 && maxbeam > 0 && maxbeam < boat.beam) rule.push({ kind: 'beam', limit: maxbeam });
+        if (boat.length > 0 && maxlength > 0 && maxlength < boat.length) rule.push({ kind: 'length', limit: maxlength });
+        const fits = (v, lim) => !(v > 0 && lim > 0 && lim < v);
+        if (rule.length && !(alt && fits(boat.draft, alt[0]) && fits(boat.length, alt[1]) && fits(boat.beam, alt[2]))) out.push(...rule);
         if (boat.beam > 0 && width > 0 && width < boat.beam) out.push({ kind: 'width', limit: width });
         if (boat.air > 0 && height > 0 && height < boat.air) out.push({ kind: 'height', limit: height });
         return out;
@@ -182,9 +229,12 @@ class WaterNet {
         const out = [], seen = new Set(), seenB = [];
         for (const k of route.edges || []) {
             for (const x of this.edgeIssues(k, boat)) {
-                const b = x.bridge !== undefined ? this.bridges[x.bridge] : null;
-                const name = b ? (b.name || 'bridge') : this.ways[this.edges[k][3]][0] || 'unnamed waterway';
-                if (b) {                                                  /* one bridge's points once */
+                const b = x.bridge !== undefined ? this.bridges[x.bridge] : x.lock !== undefined ? this.locks[x.lock] : null;
+                const name = b ? (b.name || (x.lock !== undefined ? 'lock' : 'bridge')) : this.ways[this.edges[k][3]][0] || 'unnamed waterway';
+                if (x.lock !== undefined) {                               /* a lock once */
+                    if (seen.has('lock' + x.lock)) continue;
+                    seen.add('lock' + x.lock);
+                } else if (b) {                                           /* one bridge's points once */
                     if (seenB.some((y) => WaterNet.sameBridge(y, b))) continue;
                     seenB.push(b);
                 } else {
@@ -192,7 +242,7 @@ class WaterNet {
                     seen.add(name + x.kind);
                 }
                 const sh = this.shapes[k];
-                out.push({ name, kind: x.kind, limit: x.limit, point: b ? [b.lon, b.lat] : sh[Math.floor(sh.length / 2)], bridge: x.bridge });
+                out.push({ name, kind: x.kind, limit: x.limit, point: b ? [b.lon, b.lat] : sh[Math.floor(sh.length / 2)], bridge: x.bridge, lock: x.lock });
             }
         }
         return out;
@@ -201,8 +251,9 @@ class WaterNet {
     /** what a route passes: bridges (fixed/movable, lowest known clearance, unknown), the
      *  narrowest and shallowest known stretch */
     stats(route) {
-        const seen = [], st = { bridges: 0, movable: 0, unknown: 0, low: null, narrow: null, shallow: null };
+        const seen = [], st = { bridges: 0, movable: 0, unknown: 0, low: null, narrow: null, shallow: null, locks: [] };
         for (const k of route.edges || []) {
+            for (const i of this.edgeLocks.get(k) || []) if (!st.locks.includes(i)) st.locks.push(i);   /* in route order */
             for (const i of this.edgeBridges.get(k) || []) {
                 const b = this.bridges[i];
                 if (seen.some((y) => WaterNet.sameBridge(y, b))) continue;
@@ -217,7 +268,10 @@ class WaterNet {
             }
             const [width, depth] = this.limits[this.edges[k][3]], wname = this.ways[this.edges[k][3]][0] || 'unnamed waterway';
             if (width > 0 && (!st.narrow || width < st.narrow.m)) { const sh = this.shapes[k]; st.narrow = { m: width, name: wname, lon: sh[0][0], lat: sh[0][1] }; }
-            if (depth > 0 && (!st.shallow || depth < st.shallow.m)) { const sh = this.shapes[k]; st.shallow = { m: depth, name: wname, lon: sh[0][0], lat: sh[0][1] }; }
+            if (depth > 0 && (!st.shallow || depth < st.shallow.m)) {
+                const sh = this.shapes[k];
+                st.shallow = { m: depth, name: wname, lon: sh[0][0], lat: sh[0][1], level: this.ways[this.edges[k][3]][12] || '' };
+            }
         }
         return st;
     }
@@ -246,8 +300,9 @@ class WaterNet {
                 if (!seen.some((y) => WaterNet.sameBridge(y, b))) seen.push(b);
             }
         }
-        const [, cemt, maxspeed, width, depth, height, maxdraft, speedRule] = this.ways[w];
+        const [, cemt, maxspeed, width, depth, height, maxdraft, speedRule, maxbeam, maxlength, note, alt, level] = this.ways[w];
         return { name: name || '', cemt, maxspeed, speedRule: speedRule || '', width, depth, height, maxdraft, length, oneway, bridges: seen.length,
+                 maxbeam: maxbeam || '', maxlength: maxlength || '', note: note || '', alt: Array.isArray(alt) ? alt : null, level: level || '',
                  bounds: [minLon, minLat, maxLon, maxLat], edges: ks };
     }
 

@@ -656,8 +656,25 @@ its cards or tap **BOAT** to go back.
   they slide there and light up briefly.
 - **Route summary** (in the planner): the bridges passed (and how many open), the lowest
   fixed bridge, bridges without a known clearance, the narrowest and shallowest known
-  stretch, each with **Show**. Depth and width are known for few waterways (OpenStreetMap: in
-  the Dutch network about 5 % have a depth): "unknown" is the usual answer.
+  stretch, each with **Show**. Depth and width are known for few waterways from OpenStreetMap
+  (in the Dutch network about 5 % have a depth); the map data from 1.5.5 adds the authorities'
+  own limits by hand (tools/waterway_rules.json):
+  - **Waterschap AGV** (outside Amsterdam: the Vecht in three stretches, Angstel, Gein, Gaasp,
+    Weespertrekvaart, Kromme Mijdrecht, Smal Weesp and about 25 more): the largest boat allowed
+    (draft, length, beam), the fairway kept free, and the speed where OpenStreetMap has none.
+    Where AGV allows a second set (the Vecht: boats drawing at most 1.30 m may be 39 m long and
+    6.6 m wide), a boat may meet either. Where AGV splits a waterway at a point it doesn't
+    publish (Angstel, Nieuwe Wetering), the stricter limits apply to all of it and the note
+    gives both;
+  - **Gemeente Amsterdam** ("Doorvaartprofielen Binnenstad": about 70 canals of the centre, by
+    stretch where the class changes along a canal): the largest boat (beam, length) and the
+    depth of the profile, given there below NAP and shown as **water at the canal level (NAP
+    −0.40 m)**: class A1 2.60 m, A2 2.35 m, B and C 1.80 m, D 1.50 m, E 1.40 m.
+  The waterway's panel says where each figure comes from and which level a depth is measured
+  from ("of water at the canal level (NAP −0.40 m)"; OpenStreetMap's depths: "the level is not
+  given"). Bridges: the clearance FIS gives above the waterway's reference level (the panel
+  names it, e.g. "the normal canal level (kanaalpeil)"); FIS's other height, usually measured
+  from NAP, is shown beside it and not used.
 - **Battery usage** (since 1.5.0): each route shows "≈ n % battery usage", and the chosen one the
   energy (kWh) and the charge left on arrival (a warning below 20 %). From "recent" (the
   efficiency details): the steady energy per distance at the planning speed (its 1 km/h band
@@ -666,6 +683,13 @@ its cards or tap **BOAT** to go back.
   speeding up and slowing down"); without that, recent's overall figure. The battery's size: the
   Batrium's capacity × voltage (without it 32 × 3.2 V × 280 Ah). The log starts with a known
   trip of the Panta Rhei (42.6 km for 35 %: 236 Wh/km), weighted as 5 km, so real runs take over quickly.
+- **Locks** (map data from 1.5.5): every lock of Rijkswaterstaat's FIS (about 1,000 in the
+  Netherlands) is on the stretches that run through it (OpenStreetMap often has one per
+  chamber, side by side). Tap one on the map: per chamber its length × gate width and the
+  depth over the sill (at the reference level FIS names), whether your boat fits, and how
+  it is operated: phone, VHF channels, the authority, today's hours and whether it is
+  operated now. A route lists the locks it passes (with their VHF channel and Show), and
+  warns when no chamber is wide and deep enough for your boat. Older apps ignore the locks.
 - **Bridges:** the network has every bridge over the water from OpenStreetMap (in
   Noord-Holland about 4,000), with Rijkswaterstaat's FIS openings where it has them (about
   1,250 there; the national and provincial fairways, a few in Amsterdam's canal ring).
@@ -699,10 +723,10 @@ its cards or tap **BOAT** to go back.
   the Amstel, the Kostverlorenvaart and the Schinkel; not on the big fairways (CEMT class IV and
   up: the IJ, the port, the canals of the state), which have their own rules. The waterway panel
   shows such a speed as "(Amsterdam rule; not in the map data)".
-- **Your boat's dimensions** (settings → Maps & navigation: draft, beam, air draft, and a
-  **margin under bridges**, default 10 cm, on top of the air draft): the planner checks
-  them against the bridges' openings and the depth, width and height limits the waterway
-  data has.
+- **Your boat's dimensions** (settings → Maps & navigation: draft, beam, air draft, length
+  (since 1.5.5), and a **margin under bridges**, default 10 cm, on top of the air draft): the
+  planner checks them against the bridges' openings, the locks' chambers and the depth, width,
+  height, draft, beam and length limits the waterway data has.
   When the shortest route may not fit, the planner offers two routes: **Shortest** (with
   the number of problems) and **Avoids the problems** (with how much longer). The one that
   fits is chosen; tap the other to take it. The chosen route is yellow on the map, the

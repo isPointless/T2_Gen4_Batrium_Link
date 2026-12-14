@@ -165,7 +165,7 @@ function drawSpeedChart(svg, t, sel) {
     const b0 = bars[0].b, b1 = bars[bars.length - 1].b, n = b1 - b0 + 1;
     const L = 48, R = 10, T = 20, B = 34, pw = W - L - R, ph = H - T - B, slot = pw / n;
     const marks = t ? bars.filter((x) => x.kind === 'trip' && u[x.b]).map((x) => val(u[x.b])) : [];
-    const ax = niceAxis(0, Math.max(...bars.map(val), ...marks));
+    const ax = niceAxis(0, Math.max(...bars.map(val), ...marks), ph < 110 ? 2 : ph < 180 ? 3 : 4);   /* lines that fit */
     const y = (v) => T + ph - v / ax.hi * ph;
     let s = `<text class="ax ttl" x="4" y="12">${esc(yTitle)}</text>`;
     for (let v = 0; v <= ax.hi + ax.step / 2; v += ax.step)
@@ -203,7 +203,8 @@ function drawSpeedChart(svg, t, sel) {
             (tapped.est ? ' (estimated)' : '') + `, ${(tapped.km / pd).toFixed(1)} ${unitText('D')}`;
         if (tapped.kind === 'trip' && u[tapped.b]) txt += ` · recent now ${(u[tapped.b].whkm * pd).toFixed(0)} ${unitText('E')} (${Math.round(tapped.whkm / u[tapped.b].whkm * 100)} %)`;
         note.textContent = txt;
-    } else note.textContent = t ? 'Tap a bar for its figures.' : `The last ${EFF_RECENT} trips; faint: less than ${(1 / pd).toFixed(1)} ${unitText('D')} at that speed. Tap a bar for its figures.`;
+    } else note.textContent = t ? 'Tap a bar for its figures. Grey bars: recent, at speeds this trip didn\u2019t do.'
+        : `The last ${EFF_RECENT} trips; faint: less than ${(1 / pd).toFixed(1)} ${unitText('D')} at that speed. Tap a bar for its figures.`;
 }
 
 /* ---------------------------------------------------------------- the list */
@@ -284,8 +285,9 @@ function redrawTime() {
     const xOf = (v) => L + (v - a) / (b - a) * pw;
     const vis = S.pts.filter((p) => p.x >= a && p.x <= b);
     const ys = vis.map((p) => p.y).sort((p, q) => p - q);
-    const ax = S.trend ? niceAxis(Math.min(90, ...ys), Math.max(110, ...ys))
-        : niceAxis(0, ((S.clip ? ys[Math.floor(ys.length * 0.95)] : ys[ys.length - 1]) || 1) * 1.05);
+    const nl = ph < 110 ? 2 : ph < 180 ? 3 : 4;
+    const ax = S.trend ? niceAxis(Math.min(90, ...ys), Math.max(110, ...ys), nl)
+        : niceAxis(0, ((S.clip ? ys[Math.floor(ys.length * 0.95)] : ys[ys.length - 1]) || 1) * 1.05, nl);
     const yOf = (v) => T + ph - (Math.min(Math.max(v, ax.lo), ax.hi) - ax.lo) / (ax.hi - ax.lo) * ph;
     let s = `<defs><clipPath id="eff-clip"><rect x="${L}" y="0" width="${pw}" height="${H}"/></clipPath></defs>`;
     s += `<text class="ax ttl" x="4" y="12">${esc(S.yTitle)}</text>`;
@@ -319,7 +321,7 @@ function redrawTime() {
     }
     /* tapped: the nearest point and its values */
     let txt = S.trend ? 'Each trip against recent now (100 %): higher, it used more energy for its speeds. Tap a dot.'
-        : 'Grey: speeding up or slowing down (not in the figures per speed). Tap for the values; + / − or two fingers zoom, drag to move.';
+        : 'Grey: speeding up / slowing down (not counted per speed). Tap for values; zoom: + / \u2212 or two fingers.';
     if (effTap.time !== null && vis.length) {
         const xv = a + (effTap.time - L) / pw * (b - a);
         const p = vis.reduce((m, q) => (Math.abs(q.x - xv) < Math.abs(m.x - xv) ? q : m));

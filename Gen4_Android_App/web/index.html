@@ -76,7 +76,7 @@
       <div id="tiles-eff" class="tiles"></div>
       <div class="panel chart">
         <h3><span id="eff-spd-title">ENERGY BY SPEED</span>
-          <span class="legend" id="eff-legend" hidden><i class="sw trip"></i>this trip <i class="sw usual"></i>recent (not on this trip) <i class="sw mark"></i>recent now</span>
+          <span class="legend" id="eff-legend" hidden><i class="sw trip"></i>this trip <i class="sw usual"></i>recent <i class="sw mark"></i>recent now</span>
           <span class="seg" id="eff-mode"><button data-m="whkm">Per distance</button><button data-m="w">Power</button></span></h3>
         <svg id="eff-spd"></svg>
         <div class="note" id="eff-spd-note"></div>
@@ -91,6 +91,7 @@
     </div>
     <div class="side-panels">
       <div class="panel"><h3 class="trips-h">TRIPS <span><button class="btn small" id="eff-export">Export…</button><button class="btn small" id="eff-import">Import…</button></span></h3>
+        <p class="note web-only">Logged in this browser only, while this page is open.</p>
         <div id="eff-trips" class="trips"></div></div>
     </div>
   </section>
@@ -340,20 +341,21 @@
 </div>
 
 <script>
-/* any error before the page is running: shown in the header (else it would say "Starting…" forever) */
+/* any error before the page is running: shown in the header (else it would say "Starting…" forever).
+   The first one is kept: a script that fails to load makes the later ones fail too, and only the
+   first error tells why (e.g. syntax this browser does not know). */
 (function () {
-  function show(msg) { var t = document.getElementById('link-text'); if (t) t.textContent = 'Error: ' + msg; }
+  var first = null;
+  function show(msg) {
+    if (first) return;
+    first = msg;
+    var t = document.getElementById('link-text'); if (t) t.textContent = 'Error: ' + msg;
+  }
   window.addEventListener('error', function (e) { show(e.message + ' (' + String(e.filename || '').split('/').pop() + ':' + e.lineno + ')'); });
   window.addEventListener('unhandledrejection', function (e) { show(String(e.reason && e.reason.message || e.reason)); });
 })();
 </script>
-<script src="site.js"></script>
-<script src="gen4link.js"></script>
-<script src="faults.js"></script>
-<script src="boat.js"></script>
-<script src="ble.js"></script>
-<script src="fwimage.js"></script>
-<script src="router.js"></script>
+<!-- the only script: everything in one scope (tools/build_web.py) -->
 <script src="app.js"></script>
 </body>
 </html>

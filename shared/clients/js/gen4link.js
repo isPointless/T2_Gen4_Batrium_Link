@@ -685,7 +685,7 @@ export class Gen4Link {
     async addNode(node)         { await this.request({ type: REQ.NODE_ADD, node }); await this.refreshNodes(); return this.refreshSelection(); }
     async removeNode(node)      { await this.request({ type: REQ.NODE_DEL, node }); this.values.delete(node); await this.refreshNodes(); return this.refreshSelection(); }
     async setSignal(node, sig, periodMs) { await this.request({ type: REQ.SIG_SET, node, sig: this.sig(sig), value: periodMs }); return this.refreshSelection(node); }
-    async removeSignal(node, sig) { const s = this.sig(sig); await this.request({ type: REQ.SIG_DEL, node, sig: s }); this.values.get(node)?.delete(s); return this.refreshSelection(node); }
+    async removeSignal(node, sig) { const s = this.sig(sig); await this.request({ type: REQ.SIG_DEL, node, sig: s }); const vals = this.values.get(node); if (vals) vals.delete(s); return this.refreshSelection(node); }
     async clearSignals(node)    { await this.request({ type: REQ.SIG_CLEAR, node }); this.values.delete(node); return this.refreshSelection(node); }
     async setResync(node, ms)   { await this.request({ type: REQ.RESYNC, node, value: ms }); return this.refreshSelection(node); }
     resetPolling(node = 0)      { return this.request({ type: REQ.MON_RESET, node }); }
@@ -838,7 +838,7 @@ export class Gen4Link {
         case MSG.SELECTION: {
             const sig = new Map();
             for (const s of m.signals) {
-                sig.set(s.sig, { sig: s.sig, key: this.catalog[s.sig]?.key, periodMs: s.periodMs,
+                sig.set(s.sig, { sig: s.sig, key: this.catalog[s.sig] ? this.catalog[s.sig].key : undefined, periodMs: s.periodMs,
                                  na: (s.state & 0x7F) === SAMPLE.NA, suspended: !!(s.state & SAMPLE.SUSPENDED) });
             }
             this.selection.set(m.node, { resyncMs: m.resyncMs, signals: sig, view: !!(m.flags & 1) });
@@ -859,7 +859,7 @@ export class Gen4Link {
                 const st = s.status & 0x7F, c = this.catalog[s.sig];
                 const prev = vals.get(s.sig);
                 const v = {
-                    sig: s.sig, key: c?.key, unit: c?.unit, status: st, statusText: SAMPLE_TEXT[st] || '?',
+                    sig: s.sig, key: c ? c.key : undefined, unit: c ? c.unit : undefined, status: st, statusText: SAMPLE_TEXT[st] || '?',
                     ok: st === SAMPLE.OK, suspended: !!(s.status & SAMPLE.SUSPENDED), tMs: m.tMs,
                     /* keep the last good value when a read fails */
                     value: st === SAMPLE.OK ? s.value : (prev ? prev.value : null),

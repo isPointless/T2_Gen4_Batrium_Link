@@ -988,10 +988,12 @@ table, OTA data and app are written separately, so without erasing, the stored s
   - `Kiosk` + `AdminReceiver`: kiosk mode.
 - **GPS:** `Gps` (the GPS receiver only, 1 Hz; no network location).
 - **The screens are a web page** (`Gen4_Android_App/web`): `app/*.js` (one file per
-  area: base, values, home, details, settings, system, map, route, mapinfo, link, main;
-  `tools/build_web.py` joins them into one `app.js`, one scope), `router.js` (routing),
-  `ble.js`, `fwimage.js`, `app.css`, `boats/`. `tools/build_web.py` adds the protocol client, the fault texts and
-  the default drawing, for the app (Gradle runs it) and for the website.
+  area: base, values, home, details, effview, settings, system, map, route, mapinfo, link, main),
+  `router.js` (routing), `ble.js`, `fwimage.js`, `app.css`, `boats/`. `tools/build_web.py` joins
+  them, with the protocol client, the fault texts and the default drawing, into one `app.js`
+  in one function scope, for the app (Gradle runs it) and for the website. One scope, so that
+  names a browser adds to the page (Bluefy's Web Bluetooth on the iPhone) cannot clash with
+  ours; the build also refuses syntax newer than ES2018.
   - **Demo:** `index.html#demo` shows made-up values in any browser, for working on the
     screens without a T2.
 - **Protocol:** the tested JavaScript client `shared/clients/js/gen4link.js`, copied in at

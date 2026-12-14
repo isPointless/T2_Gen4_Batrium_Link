@@ -109,11 +109,12 @@ em.avg { font-style: normal; margin-left: .35em; }      /* efficiency: the avera
 #scr-eff { display: grid; grid-template-columns: 1fr minmax(240px, 21%); gap: 12px; }
 
 /* efficiency details: tiles, energy by speed, a trip over time; the trips on the right */
-.eff-main { display: grid; grid-template-rows: 84px 1fr 1.2fr; gap: 12px; min-height: 0; }
+.eff-main { display: grid; grid-template-rows: 66px 1fr 1.2fr; gap: 8px; min-height: 0; }
+#tiles-eff .tile { padding: 4px 10px; }
 .chart { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-.chart h3 { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.chart h3 { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
 .chart h3 > span:first-child { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chart h3 .seg button { height: 32px; font-size: 14px; letter-spacing: 0; padding: 0 12px; }
+.chart h3 .seg button { height: 28px; font-size: 14px; letter-spacing: 0; padding: 0 12px; }
 .chart h3 .seg.zoom button { min-width: 40px; font-size: 16px; }
 .chart h3 .seg button:disabled { opacity: .4; }
 .chart .legend { font-size: 12px; letter-spacing: 0; color: var(--dim); font-weight: 400; white-space: nowrap; }
@@ -126,7 +127,7 @@ em.avg { font-style: normal; margin-left: .35em; }      /* efficiency: the avera
 .trips-h span { display: flex; gap: 6px; }
 .trips-h .btn.small { height: 32px; padding: 0 10px; font-size: 13px; letter-spacing: 0; }
 .chart svg { flex: 1; width: 100%; min-height: 0; display: block; }
-.chart .note { font-size: 14px; color: var(--dim); min-height: 20px; padding-top: 4px; }
+.chart .note { font-size: 13px; color: var(--dim); min-height: 18px; padding-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chart .ax { fill: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chart .ax.ttl { fill: var(--text); font-size: 12px; }
 .chart .ax.now { fill: var(--text); }
@@ -294,6 +295,8 @@ select { min-width: 120px; }
 
 /* website version: view only */
 body.web .app-only { display: none !important; }
+body:not(.web) .web-only { display: none !important; }
+.trips-h + .note { margin: 0 0 6px; font-size: 13px; }
 
 /* ------------------------------------------------------------ map screen
  * The page is transparent in the map area: the native map is underneath. */

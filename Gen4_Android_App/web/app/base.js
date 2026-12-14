@@ -44,7 +44,7 @@ const NF = {
     ibat:        { label: 'Battery current', unit: 'A', sigs: ['ibat'], dec: 1 },
     vbat:        { label: 'Battery voltage', unit: 'V', sigs: ['vbat'], dec: 1 },
     i_ac:        { label: 'Motor current', unit: 'A', sigs: ['i_ac'], dec: 0 },
-    t_hs:        { label: 'Heatsink', unit: '°C', sigs: ['t_hs'], dec: 0 },
+    t_hs:        { label: 'Controller temp.', unit: '°C', sigs: ['t_hs'], dec: 0 },
     t_motor:     { label: 'Motor temp.', unit: '°C', sigs: ['t_motor'], dec: 0 },
     t_motor_est: { label: 'Motor temp. (estimate)', unit: '°C', sigs: ['t_motor_est'], dec: 0 },
     mod:         { label: 'Modulation', unit: '%', sigs: ['mod'], dec: 0 },
@@ -88,7 +88,8 @@ const EF = {
     whkm:  { label: 'Energy per distance', unit: 'E' },
     range: { label: 'Range', unit: 'D' },
     tte:   { label: 'Battery empty in', unit: '' },
-    pow:   { label: 'Power used', unit: 'P' },
+    pow:   { label: 'Power draw', unit: 'P' },          /* now (W / kW), not energy */
+    used:  { label: 'Energy used (trip)', unit: 'kWh' }, /* the trip on, since moving off */
     sog:   { label: 'Speed over ground', unit: 'S' },
     left:  { label: 'Energy left', unit: 'kWh' },
     ratio: { label: 'Energy vs recent (10 min)', unit: '%' },

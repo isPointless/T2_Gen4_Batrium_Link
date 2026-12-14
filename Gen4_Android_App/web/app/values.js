@@ -532,6 +532,7 @@ function effValue(k) {
         return T(true, () => (min < 60 ? `${min} min` : `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')} h`));
     }
     case 'pow': return T(p, () => fmtP(p.w));
+    case 'used': return T(trip && trip.wh > 0, () => (trip.wh / 1000).toFixed(trip.wh < 10000 ? 2 : 1));
     case 'ratio': { const r = effRatioNow(); return T(r !== null, () => (r * 100).toFixed(0)); }
     case 'left': return T(left, () => (left / 1000).toFixed(1));
     case 'sog': return batValue('sog');

@@ -573,7 +573,7 @@ default).
   | Card | Size | Big | Small |
   |---|---|---|---|
   | Bow thruster (node 3) | slim | speed (rpm), power | direction bars |
-  | Main thruster (node 2) | large | speed (rpm), power, speed over ground (GPS) | torque, heatsink and motor temperature |
+  | Main thruster (node 2) | large | speed (rpm), power, speed over ground (GPS) | torque, controller and motor temperature |
   | Charger (only while it is on) | normal | charging current, charging power, battery charge | output voltage, what the BMS allows |
   | Battery | normal | state of charge (with bar), power out, current out | voltage, highest temperature |
 
@@ -879,7 +879,8 @@ controller's fault list.
   brightness and the app lets go of the T2 link, so that the T2 can sleep too. Every 90 s
   it looks whether the T2 is up with something going on; then, or at a touch, it wakes.
 - **Efficiency card** (Display → + Add an efficiency card): energy per distance (Wh/km or
-  Wh/NM), range, time until empty, power used, energy left. Power comes from the
+  Wh/NM), range, time until empty, power draw (now, W or kW), energy left, and (since
+  1.5.8, to add in Display) energy used on the trip on (kWh, since moving off). Power comes from the
   Batrium's shunt when there is one (else the thrusters), speed from the GPS, energy left
   from the Batrium's remaining Ah × voltage. Energy per distance (and so the range) is the
   current run's while moving (above 0.6 m/s; stopped again below 0.4 m/s, with a GPS fix

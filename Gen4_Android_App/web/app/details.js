@@ -10,7 +10,7 @@ const NODE_TILES = [
     ['trq_dem_pct', 'Demand', '%', 1], ['power', 'Power', 'P', 0], ['ibat', 'Battery current', 'A', 1],
     ['vbat', 'Battery voltage', 'V', 1], ['vcap', 'Capacitor voltage', 'V', 1], ['i_ac', 'Motor current', 'A rms', 0],
     ['v_ac', 'Motor voltage', 'V', 1], ['mod', 'Modulation', '%', 0], ['trq_max', 'Max torque', 'Nm', 1],
-    ['trq_plim', 'Power limit torque', 'Nm', 1], ['t_hs', 'Heatsink', '°C', 0], ['t_motor', 'Motor', '°C', 0],
+    ['trq_plim', 'Power limit torque', 'Nm', 1], ['t_hs', 'Controller', '°C', 0], ['t_motor', 'Motor', '°C', 0],
     ['t_motor_est', 'Motor (estimate)', '°C', 0], ['cb_temp', 'Temp. cutback', '', 3],
     ['cb_volt', 'Voltage cutback', '', 3], ['cb_ibat_mot', 'Ibat cutback motor', '', 3],
     ['cb_ibat_reg', 'Ibat cutback regen', '', 3], ['drive_state', 'Drive state', '', 0],

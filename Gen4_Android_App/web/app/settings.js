@@ -848,6 +848,13 @@ function bindSettings() {
     local('#set-gps', (v) => { cfg.gps = v === '1'; if (cfg.gps) gpsStart(); else gpsStop(); });
     local('#set-adv', (v) => { cfg.advanced = v === '1'; buildTiles(); });
     local('#set-sleep', (v) => { cfg.sleepMin = +v; });
+    /* website: full screen where the browser allows a page to ask (not every phone does) */
+    const root = document.documentElement, fsAsk = root.requestFullscreen || root.webkitRequestFullscreen;
+    $('#fs-row').hidden = IN_APP || !fsAsk || !(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+    $('#set-fs').onclick = () => {
+        if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+        else Promise.resolve(fsAsk.call(root)).catch((e) => toast(`Full screen: ${e.message || e}`));
+    };
     local('#set-fit', (v) => { cfg.cardFit = v; requestAnimationFrame(layoutHome); });
     $('#set-name').onchange = () => {
         cfg.boatName = $('#set-name').value.trim().slice(0, 40) || DEFAULTS.boatName;

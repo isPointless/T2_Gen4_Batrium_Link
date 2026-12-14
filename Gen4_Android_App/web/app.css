@@ -16,6 +16,9 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   font-family: Roboto, "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+/* a phone's notch, rounded corners and home bar (viewport-fit=cover): the page's background
+ * goes under them, its content stays clear (0 on the tablet) */
+body { padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0) env(safe-area-inset-left, 0); }
 b { font-weight: 600; font-variant-numeric: tabular-nums; }
 button { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
@@ -463,11 +466,11 @@ input.slider { width: 320px; height: 40px; accent-color: var(--accent); }
 /* the spoof test button: room for "Stop the test" */
 #btn-chgtest { white-space: nowrap; min-width: 150px; }
 
-/* ------------------------------------------------------------ phones (portrait, narrow)
- * The display is laid out for a landscape tablet; below 700 px wide (a phone with the
- * website): no boat drawing, the cards full width and scrolling, a compact header, rows
- * that wrap. */
-@media (max-width: 700px) {
+/* ------------------------------------------------------------ phones
+ * The display is laid out for a landscape tablet; below 700 px wide or 500 px high (a phone
+ * with the website, upright or on its side): no boat drawing, the cards full width and
+ * scrolling, a compact header, rows that wrap. */
+@media (max-width: 700px), (max-height: 500px) {
   #top { gap: 8px; padding: 0 8px; }
   #title { font-size: 13px; letter-spacing: .08em; max-width: 30vw; overflow: hidden; }
   #clock, #tab-bat { display: none !important; }
@@ -476,16 +479,34 @@ input.slider { width: 320px; height: 40px; accent-color: var(--accent); }
   #scr-home { display: block; overflow-y: auto; }
   #boat-wrap, #leaders { display: none; }
   #cards { overflow: visible; }
-  #cards .card { flex: none; min-height: 170px; margin-bottom: 10px; }
+  #cards .card { flex: none; min-height: 0; margin-bottom: 10px; }
+  #cards .card .row { flex-wrap: wrap; row-gap: 10px; padding: 6px 0; }
+  #cards .card .v.stack { margin-left: 0; flex: 1 1 100%; }
+  #cards .card .stripe { flex-wrap: wrap; }
+  .card { --big: 48px; }
   .connect { padding: 0 8px; }
   .connect .btn { margin: 6px 0; width: 100%; }
   #tabs { justify-content: flex-start; overflow-x: auto; padding: 6px 6px 0; }
   #tabs button { padding: 10px 14px; font-size: 15px; white-space: nowrap; }
   .set { flex-wrap: wrap; gap: 8px; }
   .set > label { flex: 1 1 100%; }
-  .tiles { grid-template-columns: repeat(2, 1fr); grid-auto-rows: minmax(90px, auto); }
+  .tiles, .tiles.few { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); grid-auto-rows: minmax(90px, auto); }
+  .tiles.few .tile b { font-size: 30px; }
+  /* a node's or the battery's details: the tiles, then the panels below them, all scrolling */
+  #scr-node, #scr-battery { display: block; overflow-y: auto; }
+  #scr-node .tiles, #scr-battery .tiles { margin-bottom: 12px; }
+  .side-panels { min-height: auto; }
+  .side-panels .panel { overflow: visible; }
+  #title, #gps-ind { white-space: nowrap; text-overflow: ellipsis; }
+  #btn-back { flex: none; padding: 0 10px; }
+  #title { min-width: 0; }
   #scr-eff { display: block; overflow-y: auto; }
   .eff-main { grid-template-rows: auto 300px 380px; margin-bottom: 12px; }
+}
+
+/* an upright phone: no room for the GPS state in the header (the settings show it) */
+@media (max-width: 500px) {
+  #gps-ind { display: none !important; }
 }
 
 /* the (i) on a card (charger: how the estimates are made) */

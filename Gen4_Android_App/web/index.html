@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#131D26">
 <title>Gen4 Boat</title>
 <link rel="stylesheet" href="app.css">
@@ -118,6 +118,8 @@
         <h3>SCREEN</h3>
         <div class="set app-only"><label>Brightness</label>
           <div class="seg" id="set-bright"><button data-v="-1">System</button><button data-v="0.15">Night</button><button data-v="0.5">50 %</button><button data-v="1">Full</button></div></div>
+        <div class="set web-only" id="fs-row" hidden><label>Full screen<small>hides the browser&rsquo;s bars while this page is open</small></label>
+          <button class="btn" id="set-fs">Full screen</button></div>
         <div class="set"><label>Speed from the tablet's GPS</label>
           <div class="seg" id="set-gps"><button data-v="1">On</button><button data-v="0">Off</button></div></div>
         <p class="note" id="gps-note"></p>

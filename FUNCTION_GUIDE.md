@@ -973,6 +973,12 @@ https://ispointless.github.io/T2_Gen4_Batrium_Link/app/
   are there; nothing is changed on the T2 link (no Advanced, no Save on the T2, no
   controllers added). It does ask the T2 to poll the cards' values while it is connected.
 - **Speed over ground:** from the device's location, if allowed.
+- **Phones** (since 1.5.7): below 700 px wide or 500 px high (a phone upright or on its
+  side) no boat drawing; cards, details and settings full width and scrolling. The page
+  keeps clear of the notch and the home bar.
+- **Full screen** (Basic tab, since 1.5.7): only where the browser lets a page ask for it;
+  where it doesn't, the row is not shown.
+- **Efficiency:** logged in that browser only, and only while the page is open and in front.
 - **Demo:** `app/#demo`.
 
 ### Installing the T2 firmware from the browser

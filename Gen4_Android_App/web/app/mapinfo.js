@@ -10,19 +10,22 @@ async function showInfo(lon, lat) {
     if (!net) return;
     const li = net.nearestLock ? net.nearestLock([lon, lat], 80) : -1;      /* a lock is big: 80 m */
     const bi = li >= 0 ? -1 : net.nearestBridge([lon, lat], 25);
-    if (li >= 0) {
-        info = { lock: li };
-        highlight({ points: [[net.locks[li].lon, net.locks[li].lat]] });
-    } else if (bi >= 0) {
-        info = { bridge: bi };
-        highlight({ points: [[net.bridges[bi].lon, net.bridges[bi].lat]] });
-    } else {
+    if (li >= 0) selectInfo({ lock: li });
+    else if (bi >= 0) selectInfo({ bridge: bi });
+    else {
         const w = net.waterwayAt([lon, lat], 40);
-        if (!w) { info = null; highlight(null); renderInfo(); return; }
-        info = { water: w };
-        highlight({ lines: w.edges.map((k) => net.shapes[k]) });
-        BoatMap.fitBounds(...w.bounds);
+        selectInfo(w ? { water: w } : null);
     }
+}
+/* show the panel of { lock } or { bridge } (index), { water } (waterwayAt) or { place } (a found
+ * street, town, ...: app/search.js), and mark it on the map; null = none */
+function selectInfo(x) {
+    info = x;
+    const p = !x ? null : x.lock !== undefined ? waterNet.locks[x.lock] : x.bridge !== undefined ? waterNet.bridges[x.bridge] : x.place;
+    if (x && x.water) {
+        highlight({ lines: x.water.edges.map((k) => waterNet.shapes[k]) });
+        BoatMap.fitBounds(...x.water.bounds);
+    } else highlight(p ? { points: [[p.lon, p.lat]] } : null);
     renderInfo();
 }
 /* the selected waterway / bridge on the map (MapController.setHighlight); null = none */
@@ -38,7 +41,10 @@ function renderInfo() {
     const kv2 = (rows) => '<div class="kv">' + rows.filter((r) => r[1] !== '' && r[1] !== undefined && r[1] !== null)
         .map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join('') + '</div>';
     let html;
-    if (info.lock !== undefined) {
+    if (info.place) {
+        const p = info.place;
+        html = `<h3>${FOUND_KIND[p.kind].toUpperCase()}</h3><h2>${esc(p.name)}</h2>` + kv2([['In', p.kind === 'place' ? '' : p.town]]);
+    } else if (info.lock !== undefined) {
         const l = waterNet.locks[info.lock], ch = l.chambers;
         const m = (v) => (v === null ? '?' : `${v}`);
         const chamber = (c, k) => [ch.length > 1 ? `Chamber ${k + 1}` : 'Chamber',
@@ -72,24 +78,25 @@ function renderInfo() {
             ['Length', fmtKm(w.length)], ['Class (CEMT)', w.cemt], ['Speed limit', w.maxspeed ? `${w.maxspeed}${/^\d+([.,]\d+)?$/.test(w.maxspeed) ? ' km/h' : ''}` +
                 (w.speedRule ? ` (${w.speedRule} rule; not in the map data)` : '') : ''],
             ['Width', w.width ? `${w.width} m` : ''],
-            ['Water depth', w.depth ? `${w.depth} m ` + (w.level ? `at ${w.level} (${depthSrc(w)})` : '(OpenStreetMap: the level it is measured from is not given)') : ''],
-            ['Draft allowed', w.maxdraft ? `${w.maxdraft} m (${draftSrc(w)})` : ''],
+            ['Depth', w.deep ? `${w.deep.m} m (${depthSrc(w)})` : ''],
             ['Height limit', w.height ? `${w.height} m` : ''],
             ['Max. beam', w.maxbeam ? `${w.maxbeam} m` : ''], ['Max. length', w.maxlength ? `${w.maxlength} m` : ''],
-            ['Or', w.alt ? `drawing at most ${w.alt[0]} m: up to ${w.alt[1]} m long and ${w.alt[2]} m wide` : ''],
+            ['Or', w.alt ? `with a draft of at most ${w.alt[0]} m: up to ${w.alt[1]} m long and ${w.alt[2]} m wide` : ''],
             ['One-way', w.oneway ? 'yes, partly or all' : ''], ['Bridges', String(w.bridges)]]) +
-            (w.depth || w.maxdraft ? '<p class="note">Water depth: what is there; the route planner keeps room under the keel (settings). ' +
-                'Draft allowed: the most a boat may draw, by rule (the room is in it).</p>' : '') +
+            (w.deep ? `<p class="note">${w.deep.rule ? 'The deepest boat allowed here. Room under the keel is already in it, so the route planner adds none.'
+                : 'The route planner keeps room under the keel (settings).'}</p>` : '') +
             (w.note ? `<p class="note">${esc(w.note)}</p>` : '') +
             '<p class="note">From OpenStreetMap; limits by an authority\u2019s rule where a note says so (AGV, Gemeente Amsterdam); bridges and locks from Rijkswaterstaat (FIS). Empty rows: not known.</p>';
     }
-    html += '<div class="btns"><button class="btn" data-info="close">Close</button></div>';
+    html += '<div class="btns">' + (info.found ? '<button class="btn primary" data-info="route">Route here</button>' : '') +
+        '<button class="btn" data-info="close">Close</button></div>';
     box.innerHTML = html;
 }
 function infoClick(e) {
     const b = e.target.closest('button[data-info]');
     if (!b) return;
     if (b.dataset.info === 'close') { info = null; highlight(null); renderInfo(); BoatMap.follow(); return; }
+    if (b.dataset.info === 'route') { routeToFound(info.found); return; }
     const br = waterNet && info && info.bridge !== undefined ? waterNet.bridges[info.bridge] : null;
     if (!br) return;
     if (b.dataset.info === 'setclr') {
@@ -105,11 +112,16 @@ function infoClick(e) {
 /* planner: a tap is a pin on the nearest waterway (the same snapping as the route); only
  * without a waterway network where the tap was */
 async function mapTapped(lon, lat) {
-    if (!planner) { showInfo(lon, lat); return; }
+    if (searchOpen()) closeSearch();
+    if (!planner) showInfo(lon, lat); else addPin(lon, lat);
+}
+async function addPin(lon, lat, label) {
     const net = await loadWaterNet().catch(() => null);
     const sn = net ? net.snap([lon, lat]) : null;
     if (sn) [lon, lat] = sn.point;
-    pins.push([lon, lat]);
+    const p = [lon, lat];
+    if (label) p.label = label;                     /* not in the pin's JSON: an array's own items only */
+    pins.push(p);
     drawPlan();
     renderPlanner();
     computePlan();
@@ -140,6 +152,7 @@ function show(name, i) {
     }
     const leaving = screen;
     screen = name;
+    if (leaving === 'map' && searchOpen()) closeSearch();
     document.documentElement.classList.toggle('mapmode', name === 'map');
     if (HAS_MAP && (name === 'map') !== (leaving === 'map')) BoatMap.show(name === 'map');
     $('#btn-map').textContent = name === 'map' ? 'BOAT' : 'MAP';
@@ -155,13 +168,14 @@ function show(name, i) {
     if (name === 'settings' && leaving !== 'settings') { draft = clone(cfg.cards); showTab(tab); }
     render();
     if (name === 'home') requestAnimationFrame(layoutHome);
-    if (name === 'map') { buildMapCards(); requestAnimationFrame(mapArea); }
+    if (name === 'map') { buildMapCards(); if (planner) renderPlanner(); requestAnimationFrame(mapArea); }   /* the speed or units may have changed in settings */
     applyViews();
 }
 
 window.App = {
     back() {
         if (!$('#modal').hidden) return;
+        if (screen === 'map' && searchOpen()) { closeSearch(); return; }
         if (screen === 'connect' && !cfg.t2addr) return;
         if (!cfg.t2addr && IN_APP) chooseLink(false);       /* nothing chosen yet: keep looking */
         else if (screen === 'settings' && settingsFrom && settingsFrom[0] !== 'connect') show(settingsFrom[0], settingsFrom[1]);
@@ -182,10 +196,10 @@ window.App = {
 };
 
 /* the reference levels FIS names for locks */
-/* where a waterway's figure comes from: a depth with its level is Amsterdam's (a passage profile;
- * OpenStreetMap gives no level), a draft limit by a note "AGV..." the AGV's rule */
-const depthSrc = (w) => (/^Amsterdam/.test(w.note || '') ? 'Gemeente Amsterdam' : 'OpenStreetMap');
-const draftSrc = (w) => (/^AGV/.test(w.note || '') ? 'AGV rule' : 'OpenStreetMap');
+/* where a waterway's depth comes from: the note names the authority (Amsterdam's passage
+ * profiles give a water depth, the AGV's rules the deepest boat allowed) */
+const depthSrc = (w) => (!w.deep.rule && /^Amsterdam/.test(w.note || '') ? 'Gemeente Amsterdam'
+    : w.deep.rule && /^AGV/.test(w.note || '') ? 'AGV' : 'OpenStreetMap');
 
 const LEVEL_TEXT = { Kanaalpeil: 'the canal level (kanaalpeil)', Meerpeil: 'the lake level (meerpeil)', NAP: 'NAP',
     Boezempeil: 'the boezem level', Polderpeil: 'the polder level', Zomerpeil: 'the summer level', Winterpeil: 'the winter level' };

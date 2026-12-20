@@ -32,10 +32,30 @@ Every document the code relies on, and what it was used for.
 
 | Source | Used for |
 |---|---|
-| OpenStreetMap (Geofabrik extract), Protomaps daily build | the map tiles; waterways, bridges, municipal boundaries (`make_map.sh`, `make_waterways.py`) |
+| OpenStreetMap (Geofabrik extract), Protomaps daily build | the map tiles; waterways, bridges, municipal boundaries (`make_map.sh`, `make_waterways.py`); streets, places, lakes and marinas for the search (`make_names.py`) |
 | Rijkswaterstaat FIS, vaarweginformatie.nl dataservice 1.4 (open data) | bridge openings, clearances, operating times, VHF; locks and their chambers (`fis_openings.py`) |
 | Waterschap AGV, "Vaarregels" (agv.nl/recreatie/varen/vaarregels-buiten-amsterdam, read 2026-12-14) | `tools/waterway_rules.json`: per waterway outside Amsterdam the fairway width, maximum draft, length, beam and speed (stretches between FIS locks / the Aquamarin marina) |
 | Gemeente Amsterdam, Dienst Binnenwaterbeheer: "Doorvaartprofielen Binnenstad" (map; local copy `private/sources/`, not in git) | `tools/waterway_rules.json`: the centre's canals by profile class (maximum beam and length; the profile depth below NAP, as water at the canal level NAP −0.40 m), read by hand from the map, split at canal junctions where the class changes |
+
+Other countries: what there is and how complete, in [MAP_COUNTRIES.md](MAP_COUNTRIES.md).
+
+### Credits these ask for
+
+Looked up 2026-12-20; a reading of the licences, not legal advice.
+
+| What | Licence | What it asks |
+|---|---|---|
+| OpenStreetMap (map, network, search names) | ODbL 1.0 | **required:** "© OpenStreetMap contributors", visible with the map; the data files we publish (`*-waterways-*`, `*-names-*`) are databases made from it and stay under the ODbL, not this project's own licence |
+| MapLibre Native | BSD 2-Clause | **required:** its copyright notice and licence text with the app |
+| Noto Sans (map labels) | SIL Open Font License 1.1 | **required:** its copyright notice and licence text with the fonts |
+| AndroidX, Kotlin, OkHttp, Okio, Gson, Guava, Timber (come with MapLibre) | Apache License 2.0 | **required:** the licence text with the app |
+| Protomaps (the tiles) | built from OpenStreetMap; own terms not checked | named beside OpenStreetMap |
+| Rijkswaterstaat FIS | CC0 1.0 for the FIS sets on data.overheid.nl (the dataservice itself: not stated there) | nothing; named as the source |
+| AGV, Gemeente Amsterdam | none stated that we know of; single figures copied by hand | nothing known; named as the source |
+
+In the app: "© OpenStreetMap contributors" at the top left of the map, and all of these under Settings →
+About → Credits, with the licence texts (`web/licenses`, `assets/map/fonts/LICENSE.txt`). A new source
+or library in the app: add it there.
 
 ## Open points in the sources
 

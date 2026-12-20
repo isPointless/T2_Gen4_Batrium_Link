@@ -208,6 +208,9 @@ em.avg { font-style: normal; margin-left: .35em; }      /* efficiency: the avera
 .stepper span { min-width: 48px; text-align: center; font-size: 22px; font-weight: 600; }
 .btn { height: 46px; padding: 0 22px; border: 0; border-radius: 10px; background: var(--panel2); font-size: 16px; }
 .btn.primary { background: var(--accent); color: #062033; font-weight: 600; }
+.credits p, .credits summary { font-size: 15px; line-height: 1.45; margin: 8px 4px; }
+.credits summary { padding: 8px 0; color: var(--accent); }
+.credits pre { white-space: pre-wrap; font-size: 12px; line-height: 1.4; color: var(--dim); margin: 4px; }
 .note { color: var(--dim); font-size: 14px; line-height: 1.4; margin: 6px 4px; }
 
 /* ------------------------------------------------------------ connect */
@@ -306,6 +309,8 @@ body:not(.web) .web-only { display: none !important; }
 html.mapmode, html.mapmode body, html.mapmode main { background: transparent; }
 #scr-map { display: grid; grid-template-columns: 1fr 25%; padding: 0; }
 #map-area { position: relative; }
+/* the map data's credit (the ODbL asks for it, in view): above the route panel */
+#map-credit { position: absolute; left: 6px; top: 1px; font-size: 11px; line-height: 14px; color: var(--dim); opacity: .6; }
 #map-msg { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); width: min(560px, 80%);
   background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px 24px; font-size: 17px;
   line-height: 1.45; color: var(--text); }
@@ -403,6 +408,19 @@ input.slider { width: 320px; height: 40px; accent-color: var(--accent); }
 #infopanel .num { width: 90px; }
 #pinlist .stats p { font-size: 13px !important; margin: 3px 0 !important; }
 #pinlist .stats button { margin-left: 6px; border: 0; border-radius: 6px; background: var(--panel2); color: var(--accent); padding: 2px 8px; }
+
+/* search: over the right column */
+#searchpanel { position: absolute; top: 0; right: 0; bottom: 0; width: 25%; z-index: 4; background: var(--panel); padding: 12px 14px;
+  display: flex; flex-direction: column; box-sizing: border-box; }
+#searchpanel .srow { display: flex; gap: 8px; }
+#search-in { flex: 1; min-width: 0; width: auto; text-align: left; }
+#searchpanel .note:empty { display: none; }
+#search-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-top: 8px; }
+#search-list button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: none;
+  color: var(--text); padding: 10px 4px; font-size: 16px; }
+#search-list small { display: block; color: var(--dim); font-size: 13px; margin-top: 2px; }
+#map-search, #map-route { font-size: 17px; }
+#map-search.on { border-color: var(--accent); color: var(--accent); }
 
 /* the speed limit: a Dutch sign (white, red ring, black figure), next to the speed over ground */
 .vsign { display: inline-grid; place-items: center; width: 1.9em; height: 1.9em; border-radius: 50%; background: #fff;

@@ -188,7 +188,13 @@ function effTick() {
     const now = Date.now(), dt = eff.t ? (now - eff.t) / 1000 : 0;
     eff.t = now;
     tripCheck(now);
-    const g = gpsSpeed(), mps = g && g.fresh ? gps.fix.speed : null;
+    const g = gpsSpeed(), mps = g && g.fresh ? g.mps : null;
+    if (g && !g.fresh) {                                 /* the GPS lost it (a bridge): nothing logged, the run goes on */
+        /* the point it falls in: its energy by our own count (the Batrium's also has the time
+         * without a speed), and not steady (its speed range from 0: the GPS fell) */
+        if (trip) { trip.acc.ah = null; trip.acc.v0 = 0; }
+        return;
+    }
     eff.moving = mps !== null && (mps > EFF_GO || (eff.moving && mps >= EFF_STOP));
     if (!eff.moving) { eff.whkm = null; eff.run = 0; return; }        /* the next run starts afresh */
     const p = usedPower();
@@ -266,9 +272,16 @@ function tripStore(key, v) {
     try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch (e) { return false; }   /* full */
 }
 const tripPlain = (t) => { const { acc, ...keep } = t; return keep; };
+const bandsMemo = new WeakMap();
 /** a trip's figures per speed band: { band: { wh, m, s } } (from its points, or as kept) */
 function tripBands(t) {
-    if (t.pts) return addBands({}, t.pts);
+    if (t.pts) {
+        const had = bandsMemo.get(t);
+        if (had && had.n === t.pts.length) return had.b;
+        const b = addBands({}, t.pts);
+        bandsMemo.set(t, { n: t.pts.length, b });
+        return b;
+    }
     const out = {};
     for (const [k, v] of Object.entries(t.bands || {})) out[k] = { wh: v[0], m: v[1], s: v[2] };
     return out;
@@ -292,7 +305,7 @@ function tripCheck(now) {
     if (!trip || now - trip.t1 < TRIP_GAP_S * 1000) return;
     if (trip.m >= TRIP_MIN_M && trip.mov >= TRIP_MIN_S) {
         const t = tripPlain(trip);
-        /* its energy against "recent" as it is now, before it is part of it: kept, so that
+        /* its energy against "recent" as it is now (without the trip itself): kept, so that
          * later it still shows how the trip was at its time (the figure against recent moves) */
         const at = tripVsUsual(t);
         if (at !== null) t.rAt = Math.round(at * 1000) / 1000;
@@ -304,7 +317,10 @@ function tripCheck(now) {
     tripsRev++;
 }
 function tripAdd(now, dt, w, mps) {
-    if (!trip) trip = { t0: now - dt * 1000, t1: now, mov: 0, m: 0, wh: 0, pts: [], acc: newAcc(now - dt * 1000) };
+    if (!trip) {
+        trip = { t0: now - dt * 1000, t1: now, mov: 0, m: 0, wh: 0, pts: [], acc: newAcc(now - dt * 1000) };
+        trip.acc.ah = null;                               /* the Ah is read now, a sample late: our own count for the first point */
+    }
     trip.t1 = now;
     trip.mov += dt; trip.m += mps * dt;
     const x = batAh();
@@ -392,10 +408,11 @@ function batteryCapWh() {
     return b && b.present && (b.have2 & 0x80) && (b.have & 0x10) && b.nominalAh > 1 ? b.nominalAh * b.voltage : CAP_WH_DEFAULT;
 }
 /* ---- "usual": what the boat uses lately, so that a change (growth on the hull) shows instead of
- * being averaged away. Per speed band: the last EFF_RECENT finished trips' points; a band they
- * cover less than EFF_BAND_OK_M: the all-time log's. Overall: those trips' total (from 2 km),
- * else the all-time log (with its first figure). */
-const EFF_RECENT = 10, EFF_BAND_OK_M = 1000;
+ * being averaged away. Per speed band: the last EFF_RECENT_H hours under way (of finished trips); a
+ * band with less than EFF_BAND_OK_M in them: the last EFF_OLDER_H hours, then the all-time log.
+ * Overall: those EFF_RECENT_H hours' total (from 2 km), else the all-time log (with its first
+ * figure). A trip is compared with "usual" without itself: one long day can be all of it. */
+const EFF_RECENT_H = 10, EFF_OLDER_H = 30, EFF_BAND_OK_M = 1000;
 /** per band (1 km/h) of points: { wh, m, s } */
 function addBands(out, pts) {
     for (let i = 0; i < pts.length; i++) {
@@ -411,43 +428,75 @@ function bandFig(k, x) {
     const whkm = x.wh / x.m * 1000, est = !(Number.isFinite(x.s) && x.s > 30);
     return { b: +k, whkm, w: est ? whkm * (+k + 0.5) * EFF_BAND_KMH : x.wh * 3600 / x.s, est, km: x.m / 1000 };
 }
+/** the last h hours under way of trips (newest first): { s, m, wh, trips, parts }; parts: per trip its
+ *  bands and points, of the trip the limit falls in only the last part (kept per band: all of it) */
+function lastHours(list, h) {
+    const out = { s: 0, m: 0, wh: 0, trips: [], parts: [] };
+    for (const t of list) {
+        const left = h * 3600 - out.s;
+        if (left <= 0) break;
+        let part = { s: t.mov, m: t.m, wh: t.wh, pts: t.pts || [], bands: null };
+        if (t.mov > left && t.pts) {
+            let i = t.pts.length;
+            part = { s: 0, m: 0, wh: 0, pts: null, bands: null };
+            while (i > 0 && part.s < left) { const p = t.pts[--i], d = ptDur(p); part.s += d; part.m += p[1] * d; part.wh += p[2] * d / 3600; }
+            part.pts = t.pts.slice(i);
+            part.bands = addBands({}, part.pts);
+        }
+        out.s += part.s; out.m += part.m; out.wh += part.wh;
+        out.trips.push(t);
+        out.parts.push({ bands: part.bands || tripBands(t), pts: part.pts });
+    }
+    return out;
+}
+function sumBands(parts) {
+    const out = {};
+    for (const p of parts) for (const [k, v] of Object.entries(p.bands)) { const x = out[k] || (out[k] = { wh: 0, m: 0, s: 0 }); x.wh += v.wh; x.m += v.m; x.s += v.s; }
+    return out;
+}
 let usualCache = { key: '' };
-function usual() {
+/** skip: a trip to leave out (the one that is compared): also taken out of the all-time log */
+function usual(skip = null) {
     const key = `${trips.length}:${trips.length ? trips[0].t0 : 0}:${Math.round(eff.hist.m / 500)}`;
-    if (usualCache.key === key) return usualCache;
-    const recent = trips.slice(0, EFF_RECENT), rb = {};
-    let wh = 0, m = 0;
-    for (const t of recent) {
-        for (const [k, v] of Object.entries(tripBands(t))) { const x = rb[k] || (rb[k] = { wh: 0, m: 0, s: 0 }); x.wh += v.wh; x.m += v.m; x.s += v.s; }
-        wh += t.wh; m += t.m;
+    if (usualCache.key !== key) usualCache = { key, older: lastHours(trips, EFF_OLDER_H).trips, by: new Map() };
+    if (skip && trips.includes(skip) && !usualCache.older.includes(skip)) skip = null;      /* older: not in the hours anyway */
+    const id = skip ? `${skip.t0}:${skip.pts ? skip.pts.length : 'b'}` : '';
+    let u = usualCache.by.get(id);
+    if (!u) usualCache.by.set(id, (u = usualCalc(key, skip)));
+    return u;
+}
+function usualCalc(key, skip) {
+    const list = skip ? trips.filter((t) => t.t0 !== skip.t0) : trips;
+    const now = lastHours(list, EFF_RECENT_H), rb = sumBands(now.parts), ob = sumBands(lastHours(list, EFF_OLDER_H).parts);
+    const own = skip ? tripBands(skip) : {}, bands = {}, ok = (x) => x && x.m >= EFF_BAND_OK_M;
+    for (const k of new Set([...Object.keys(ob), ...Object.keys(eff.bins)])) {
+        const r = rb[k], o = ob[k];
+        let a = eff.bins[k];
+        if (a && own[k]) a = { wh: Math.max(0, a.wh - own[k].wh), m: Math.max(0, a.m - own[k].m), s: Math.max(0, a.s - own[k].s) };
+        const x = ok(r) ? r : ok(o) ? o : ok(a) ? a : r || o || a;
+        if (x && x.m > 50) bands[k] = { ...bandFig(k, x), src: x === r ? 'recent' : x === o ? 'older' : 'all' };
     }
-    const bands = {};
-    for (const k of new Set([...Object.keys(rb), ...Object.keys(eff.bins)])) {
-        const r = rb[k], a = eff.bins[k];
-        const x = r && r.m >= EFF_BAND_OK_M ? r : a && a.m >= EFF_BAND_OK_M ? a : r || a;
-        if (x && x.m > 50) bands[k] = { ...bandFig(k, x), src: x === r ? 'recent' : 'all' };
-    }
-    const avg = m >= 2000 ? wh / m * 1000 : eff.hist.m > 2000 ? eff.hist.wh / eff.hist.m * 1000 : null;
-    usualCache = { key, bands, avg, fromTrips: m >= 2000, n: recent.length, km: m >= 2000 ? m / 1000 : eff.hist.m / 1000, over: 1 };
-    /* stop-and-go: what the recent trips used in all (speeding up and slowing down too) against
+    const fromTrips = now.m >= 2000;
+    const avg = fromTrips ? now.wh / now.m * 1000 : eff.hist.m > 2000 ? eff.hist.wh / eff.hist.m * 1000 : null;
+    const u = { key, bands, avg, fromTrips, s: now.s, km: fromTrips ? now.m / 1000 : eff.hist.m / 1000, over: 1 };
+    /* stop-and-go: what those hours used in all (speeding up and slowing down too) against
      * what their distance would take at steady speeds; for a route's estimate (1 .. 2) */
     let act = 0, exp = 0;
-    for (const t of recent) {
-        if (!t.pts) continue;
-        for (const p of t.pts) {
+    if (!skip) for (const { pts } of now.parts) {
+        for (const p of pts) {
             if (p[1] < EFF_GO) continue;
-            const w = usualWhkm(p[1]), d = ptDur(p);
+            const w = usualWhkm(p[1], u), d = ptDur(p);
             if (w === null) continue;
             act += p[2] * d / 3600; exp += w * p[1] * d / 1000;
         }
     }
-    if (exp > 300) usualCache.over = Math.min(2, Math.max(1, act / exp));
-    return usualCache;
+    if (exp > 300) u.over = Math.min(2, Math.max(1, act / exp));
+    return u;
 }
 /** the usual energy per km at speed mps: its band (from EFF_BAND_OK_M), else between the
  *  nearest such bands below and above (at most 3 km/h away); null without */
-function usualWhkm(mps) {
-    const u = usual().bands, k = effBand(mps), ok = (x) => x && x.km * 1000 >= EFF_BAND_OK_M;
+function usualWhkm(mps, ref = usual()) {
+    const u = ref.bands, k = effBand(mps), ok = (x) => x && x.km * 1000 >= EFF_BAND_OK_M;
     if (ok(u[k])) return u[k].whkm;
     let lo = null, hi = null;
     for (let d = 1; d <= 3 && (!lo || !hi); d++) { if (!lo && ok(u[k - d])) lo = u[k - d]; if (!hi && ok(u[k + d])) hi = u[k + d]; }
@@ -456,14 +505,14 @@ function usualWhkm(mps) {
 }
 /** energy used against the usual at the same speeds, for points (from trip second `from`):
  *  1 = as usual. null below 300 m, or with less than 70 % of the distance at speeds with a usual */
-function vsUsual(pts, from = 0) {
+function vsUsual(pts, from = 0, ref = usual()) {
     let act = 0, exp = 0, mCov = 0, mAll = 0;
     for (let i = 0; i < pts.length; i++) {
         const p = pts[i];
         if (p[0] < from || p[1] < EFF_GO || !isSteady(p, pts[i - 1])) continue;
         const d = ptDur(p), m = p[1] * d;
         mAll += m;
-        const u = usualWhkm(p[1]);
+        const u = usualWhkm(p[1], ref);
         if (u === null) continue;
         act += p[2] * d / 3600; exp += u * m / 1000; mCov += m;
     }
@@ -480,13 +529,14 @@ function tripVsUsual(t) {
     return v;
 }
 function tripVsUsualCalc(t) {
-    if (t.pts) return vsUsual(t.pts);
+    const ref = usual(t);
+    if (t.pts) return vsUsual(t.pts, 0, ref);
     let act = 0, exp = 0, mCov = 0, mAll = 0;
     for (const [k, v] of Object.entries(tripBands(t))) {
         const mid = (+k + 0.5) * EFF_BAND_KMH / 3.6;
         if (mid < EFF_GO) continue;
         mAll += v.m;
-        const u = usualWhkm(mid);
+        const u = usualWhkm(mid, ref);
         if (u === null) continue;
         act += v.wh; exp += u * v.m / 1000; mCov += v.m;
     }
@@ -498,7 +548,7 @@ let ratioMemo = { key: '' };
 function effRatioNow() {
     if (!trip || !eff.moving || trip.pts.length < 4) return null;
     const key = `${trip.t0}:${trip.pts.length}:${usual().key}`;      /* a new point every 15 s */
-    if (ratioMemo.key !== key) ratioMemo = { key, v: vsUsual(trip.pts, trip.pts[trip.pts.length - 1][0] - EFF_RATIO_S) };
+    if (ratioMemo.key !== key) ratioMemo = { key, v: vsUsual(trip.pts, trip.pts[trip.pts.length - 1][0] - EFF_RATIO_S, usual(trip)) };
     return ratioMemo.v;
 }
 

@@ -101,7 +101,7 @@ Open the settings (⚙ at the top right). There are four tabs:
 | Tab | What you set there |
 |---|---|
 | **Display** | your boat's name; your own boat drawing if you like (an SVG file: [how to make one](docs/BOAT_DRAWING.md)); which thrusters you have (up to 3, each with its node ID); what each card shows |
-| **Basic** | units (kW or W, km/h or knots); the screen; the T2 link: connection, the Bluetooth PIN and the boat name it shows up under in Bluetooth, sleep on or off, the charger check; About (versions, a QR code to this manual) |
+| **Basic** | units (kW or W, km/h or knots); the screen; the T2 link: connection, the Bluetooth PIN and the boat name it shows up under in Bluetooth, sleep on or off, the charger check; About (versions, a QR code to this manual, credits and licences) |
 | **Advanced** | technical settings, in four parts: CAN &amp; controllers (bit rates, Batrium address, polling, thruster directions), Sleep (when, the charger check's listening time, the battery wake-up), Chargers (TC charger control and its test, the Victron 12 V key) and Lock: only change these if you know you need to |
 | **Updates & kiosk** | new versions of the app and the T2 link (from GitHub); the offline map (download over Wi-Fi, about 830 MB); kiosk mode, so the tablet only runs this app |
 

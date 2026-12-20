@@ -1,6 +1,6 @@
 # Offline maps for the app, per region on in tools/regions.txt (now the Netherlands), cut out of Protomaps' daily OpenStreetMap build
 # (tools/make_map.sh), published as the assets nl-<date>.pmtiles and the routing network
-# nl-waterways-<date>.json.gz of the release "map"
+# nl-waterways-<date>.json.gz and the search's nl-names-<date>.json.gz of the release "map"
 # (a pre-release, so that "latest release" stays the app and firmware). The app lists it
 # under Settings -> Updates and downloads it over Wi-Fi only.
 # Runs on the 1st of each month, and by hand (Actions -> Run workflow).

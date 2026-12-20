@@ -121,7 +121,7 @@ function wake() {
 
 function tick() {
     if ((tick.n = (tick.n || 0) + 1) % 70 === 0 && barsDirty) { barsDirty = false; saveCfg(); }   /* a new torque peak: kept */
-    if (tick.n % 7 === 0) { effTick(); if (screen !== 'map') navTick(); sleepCheck(); dimCheck(); limitTick(); renderSigns(); }
+    if (tick.n % 7 === 0) { speedTick(); effTick(); if (screen !== 'map') navTick(); sleepCheck(); dimCheck(); limitTick(); renderSigns(); }
     if (asleep) return;
     const d = new Date();
     $('#clock').textContent = d.getHours().toString().padStart(2, '0') + ':' + d.getMinutes().toString().padStart(2, '0');
@@ -151,6 +151,7 @@ $('#btn-map').onclick = () => show(screen === 'map' ? 'home' : 'map');
 $$('.mapbtns [data-z]').forEach((b) => b.onclick = () => BoatMap.zoom(+b.dataset.z));
 $('#map-follow').onclick = mapBtnClick;
 $('#map-route').onclick = () => {
+    closeSearch();
     planner = !planner;                               /* a running navigation goes on meanwhile */
     info = null;
     highlight(null);
@@ -165,6 +166,7 @@ $('#pinlist').addEventListener('pointermove', pinMove);
 $('#pinlist').addEventListener('pointerup', pinUp);
 $('#pinlist').addEventListener('pointercancel', pinUp);
 $('#infopanel').addEventListener('click', infoClick);
+bindSearch();
 $('#route-clear').onclick = () => stopNav();
 if (HAS_MAP) { bindSwipe($('#scr-home'), () => show('map')); bindSwipe($('#mapcards'), () => show('home')); }
 window.addEventListener('resize', () => { if (screen === 'map') mapArea(); });

@@ -840,6 +840,7 @@ function bindSettings() {
     $$('#tabs button').forEach((b) => b.onclick = () => showTab(b.dataset.tab));
     $$('#subtabs button').forEach((b) => b.onclick = () => showSub(b.dataset.sub));
     $('#btn-about').onclick = () => showTab('about');
+    for (const d of $$('[data-license]')) d.ontoggle = () => { d.querySelector('pre').textContent = d.open ? LICENSES[d.dataset.license] : ''; };
     $('#btn-about-back').onclick = () => showTab('basic');
     const local = (sel, f) => $$(sel + ' button').forEach((b) => b.onclick = () => { f(b.dataset.v); saveCfg(); renderSettings(); });
     local('#set-pwr', (v) => { cfg.pwr = v; buildHome(); buildTiles(); });

@@ -57,6 +57,7 @@ import kotlin.math.sin
  *   setArea(x, y, w, h)     the page's map area, CSS px: touches inside go to the map
  *   setBoatIcon(base64png)  the boat drawing, as the "me" icon
  *   follow()                centre on the boat again (after panning)
+ *   center()                the middle of the map shown, JSON [lon, lat] ([] = no map yet)
  *   zoom(delta)
  * to JavaScript: window.MAP.onFollow(bool), window.MAP.onState(json)
  */
@@ -351,6 +352,10 @@ class MapController(
     }
 
     @JavascriptInterface
+    fun center(): String = centerJson
+    @Volatile private var centerJson = "[]"       // kept up by the map: JavaScript asks from another thread
+
+    @JavascriptInterface
     fun zoom(delta: Double) = main.post { map?.animateCamera(CameraUpdateFactory.zoomBy(delta), 250) }
 
     // ------------------------------------------------------------- set-up
@@ -363,8 +368,9 @@ class MapController(
             return
         }
         MapLibre.getInstance(act)
+        // the credit is on the page (#map-credit, About): MapLibre's own button was under the speed box
         val opts = MapLibreMapOptions.createFromAttributes(act).textureMode(true)   // composites under the page
-            .attributionEnabled(true).logoEnabled(false).compassEnabled(false)
+            .attributionEnabled(false).logoEnabled(false).compassEnabled(false)
         val v = MapView(act, opts)
         v.onCreate(null)
         root.addView(v, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -397,6 +403,7 @@ class MapController(
                 }
             }
             m.cameraPosition = CameraPosition.Builder().target(LatLng(52.37, 4.90)).zoom(13.0).build()
+            m.addOnCameraIdleListener { m.cameraPosition.target?.let { centerJson = "[${it.longitude},${it.latitude}]" } }
             m.addOnMapClickListener { p -> call("onTap", "${p.longitude},${p.latitude}"); false }
             if (f != null) loadStyle(f) else call("onState", JSONObject.quote("""{"map":false}"""))
         }

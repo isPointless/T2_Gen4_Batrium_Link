@@ -614,6 +614,13 @@ default).
 - **Fault banner:** across the top of a card, with the most severe fault and "(+n)" for
   how many more.
 - **Grey values:** not updated for 3 s (GPS: 5 s).
+- **Speed under a bridge:** the GPS then falls to 0–1 km/h or has no fix. When the speed drops
+  by 1.8 km/h or more while the motor's power stays the same (and it pushes: 350 W or more), or
+  there is no fix, the last speed stays, in grey. It becomes "--" when the power changes (by
+  20 %, at least 300 W). It ends when the speed is back; after 45 s the GPS is believed again
+  (without a fix: "--"). A held speed is only shown: it isn't logged or used for the
+  efficiency, the trips or the arrival time, and the 15 s of the trip it falls in don't count
+  as steady.
 - **Touch** a card or a mark for its details. **⚙** opens the settings.
 
 ### The map
@@ -635,7 +642,8 @@ its cards or tap **BOAT** to go back.
   north, for the screen's rotation, smoothed), but a magnetic mount, motors and cables can
   turn a compass.
 - **Offline:** the map is a file on the tablet (`nl-<date>.pmtiles`, about 830 MB for the
-  Netherlands). Download it under Settings → Updates & kiosk → the release "Map". Over
+  Netherlands). Download it under Settings → Updates & kiosk → the release "Map" (the map, the
+  waterways for routing and the names for the search). Over
   Wi-Fi only: the app refuses it on a metered connection (the boat's 4G router, a hotspot).
   The newest map file in the updates folder is used; one copied there over USB works too.
 - **The map data:** OpenStreetMap, cut out of Protomaps' daily build by
@@ -655,8 +663,8 @@ its cards or tap **BOAT** to go back.
 - **Pins:** drag a pin by its number to another place in the list; when pins change places
   they slide there and light up briefly.
 - **Route summary** (in the planner): the bridges passed (and how many open), the lowest
-  fixed bridge, bridges without a known clearance, the narrowest stretch, the shallowest
-  known water and (since 1.5.7) the lowest draft allowed, each with **Show**. Depth and width are known for few waterways from OpenStreetMap
+  fixed bridge, bridges without a known clearance, the narrowest stretch, and the shallowest
+  one with how much of the way has a known depth, each with **Show**. Depth and width are known for few waterways from OpenStreetMap
   (in the Dutch network about 5 % have a depth); the map data from 1.5.5 adds the authorities'
   own limits by hand (tools/waterway_rules.json):
   - **Waterschap AGV** (outside Amsterdam: the Vecht in three stretches, Angstel, Gein, Gaasp,
@@ -670,12 +678,13 @@ its cards or tap **BOAT** to go back.
     stretch where the class changes along a canal): the largest boat (beam, length) and the
     depth of the profile, given there below NAP and shown as **water at the canal level (NAP
     −0.40 m)**: class A1 2.60 m, A2 2.35 m, B and C 1.80 m, D 1.50 m, E 1.40 m.
-  Two kinds of figure, kept apart (since 1.5.7): **Water depth** (what is there: Amsterdam's
-  profiles, some OpenStreetMap waterways) and **Draft allowed** (a rule: the most a boat may
-  draw, room under the keel already in it: AGV, some OpenStreetMap waterways). The waterway's
-  panel shows each with where it comes from ("AGV rule", "Gemeente Amsterdam",
-  "OpenStreetMap") and which level a depth is measured from ("at the canal level (NAP −0.40
-  m)"; OpenStreetMap's depths: "the level it is measured from is not given"). Bridges: the clearance FIS gives above the waterway's reference level (the panel
+  The app shows one figure, **Depth**, everywhere (1.5.7 showed two). The data has two kinds:
+  the water depth (Amsterdam's profiles, some OpenStreetMap waterways) and the deepest boat
+  allowed (AGV, some OpenStreetMap waterways). Depth is the one that is known, or the smaller
+  of the two. The planner still treats them rightly: a water depth needs your draft plus the
+  room under the keel; the deepest boat allowed needs your draft alone (the room is already in
+  it). The waterway's panel names the source (AGV, Gemeente Amsterdam, OpenStreetMap).
+  Bridges: the clearance FIS gives above the waterway's reference level (the panel
   names it, e.g. "the normal canal level (kanaalpeil)"); FIS's other height, usually measured
   from NAP, is shown beside it and not used.
 - **Battery usage** (since 1.5.0): each route shows "≈ n % battery usage", and the chosen one the
@@ -719,6 +728,13 @@ its cards or tap **BOAT** to go back.
   one-way, bridges; the map zooms to that waterway (the connected stretches of that name, not
   every waterway of the same name elsewhere), shown as a yellow band on the map; a bridge gets a
   yellow ring. Its bridge count counts bridges, not their map points. **Close** returns the cards.
+- **Search:** a name in the search panel: waterways, bridges (also by number: "brug 181") and
+  locks from the routing network; streets, towns, lakes and marinas from the file
+  `nl-names-<date>.json.gz` of the release "Map" (`tools/make_names.py`; without it the panel
+  says so). Case, accents and spaces don't matter, a few wrong letters neither ("prinsegragt"),
+  and a town can be added ("kalverstraat amsterdam"). Better matches come first, then nearer
+  ones (from the boat, without a GPS fix from the middle of the map). A tap shows the place
+  with its details and **Route here**; with the planner open it adds a pin.
 - **Speed limit:** where the waterway has one (OpenStreetMap `maxspeed`), a Dutch speed sign
   (red ring) next to the speed over ground: on the map and on the cards.
   Where OpenStreetMap has none, local rules from `tools/speed_rules.json` fill in (the map
@@ -731,7 +747,7 @@ its cards or tap **BOAT** to go back.
   (since 1.5.7) **room under the keel**, default 20 cm, on top of the draft): the planner
   checks them against the bridges' openings, the locks' chambers and the depth, width,
   height, draft, beam and length limits the waterway data has. Water depths and lock sills
-  need the draft with the room under the keel; a draft allowed (a rule) the draft alone.
+  need the draft with the room under the keel; an authority's deepest boat allowed the draft alone.
   When the shortest route may not fit, the planner offers two routes: **Shortest** (with
   the number of problems) and **Avoids the problems** (with how much longer). The one that
   fits is chosen; tap the other to take it. The chosen route is yellow on the map, the
@@ -892,9 +908,9 @@ controller's fault list.
   Shown.
 - **Efficiency details** (tap the efficiency card). The list on the right chooses what the
   graphs show: **Recent** or one trip.
-  - **Recent** is what the boat uses lately: per 1 km/h speed band from the last 10 trips
-    (a band they cover less than 1 km: the all-time log); overall the last 10 trips'
-    total (without trips yet: the all-time log with its first figure). The efficiency card's
+  - **Recent** is what the boat uses lately: per 1 km/h speed band from the last 10 hours
+    under way (a band with less than 1 km in them: the last 30 hours, then the all-time log);
+    overall those 10 hours' total (without trips yet: the all-time log with its first figure). The efficiency card's
     (avg) figure, its range and the route planner's battery usage use it too, so a change
     (growth on the hull) shows instead of being averaged away.
   - **Energy vs recent** (a %): the energy used against what recent needs at the same speeds
@@ -921,7 +937,8 @@ controller's fault list.
   - **trips**: a trip runs from moving off until 10 minutes stopped (a lock or a bridge
     stays in it), kept from 1 km and 2 minutes of moving: date and time, moving time,
     distance, mean speed, energy per distance and its energy vs recent now. Recent moves
-    (it is the last 10 trips): an old trip at 92 % used 8 % less than the boat does now.
+    (it is the last 10 hours under way; the trip itself is left out, "--" when the others
+    know too little of its speeds): an old trip at 92 % used 8 % less than the boat does now.
     The chosen trip also shows **at the time**: against recent as it was when the trip
     ended (was the trip itself unusual then). The last 40 trips keep their points; older
     ones (up to 500) keep their figures per speed band (their bars and % stay, not their
@@ -1000,8 +1017,8 @@ table, OTA data and app are written separately, so without erasing, the stored s
   - `Kiosk` + `AdminReceiver`: kiosk mode.
 - **GPS:** `Gps` (the GPS receiver only, 1 Hz; no network location).
 - **The screens are a web page** (`Gen4_Android_App/web`): `app/*.js` (one file per
-  area: base, values, home, details, effview, settings, system, map, route, mapinfo, link, main),
-  `router.js` (routing), `ble.js`, `fwimage.js`, `app.css`, `boats/`. `tools/build_web.py` joins
+  area: base, values, home, details, effview, settings, system, map, route, mapinfo, search, link, main),
+  `router.js` (routing), `search.js`, `speedhold.js` (the speed under a bridge), `ble.js`, `fwimage.js`, `app.css`, `boats/`. `tools/build_web.py` joins
   them, with the protocol client, the fault texts and the default drawing, into one `app.js`
   in one function scope, for the app (Gradle runs it) and for the website. One scope, so that
   names a browser adds to the page (Bluefy's Web Bluetooth on the iPhone) cannot clash with

@@ -6,6 +6,7 @@
 #   tools/make_map.sh                    -> per region on in tools/regions.txt (now: nl):
 #                                           release/map/nl-<date>.pmtiles (zoom 0-14)
 #                                           and release/map/nl-waterways-<date>.json.gz (routing)
+#                                           and release/map/nl-names-<date>.json.gz (search)
 #   REGION=ams BBOX=4.75,52.30,5.05,52.43 MAXZOOM=15 tools/make_map.sh   (a small test map)
 #
 # Zoom 14 is enough: the map shows that detail enlarged further in. The Netherlands at
@@ -13,7 +14,7 @@
 # updates folder. Map data (c) OpenStreetMap contributors, ODbL; tiles: Protomaps.
 # The waterway network for routing (tools/make_waterways.py) comes from Geofabrik's
 # OpenStreetMap extract of the region (GEOFABRIK=europe/netherlands; about 1.3 GB, only
-# downloaded for this); WATERWAYS=0 skips it.
+# downloaded for this, and for the names); WATERWAYS=0 skips both.
 # Needs the pmtiles CLI (brew install pmtiles, or go install github.com/protomaps/go-pmtiles@latest)
 # and osmium (brew install osmium-tool / apt install osmium-tool).
 set -e
@@ -73,5 +74,14 @@ if [ "$WATERWAYS" = 1 ]; then
         --speed-rules "$root/tools/speed_rules.json" --areas "$tmp/adm.geojsonseq" \
         --rules "$root/tools/waterway_rules.json"
     echo "$ww" >> "$root/release/map/latest.txt"
+    # streets, places, lakes and marinas, for the search on the map
+    osmium tags-filter "$tmp/region.osm.pbf" w/highway -o "$tmp/hw.osm.pbf"
+    osmium tags-filter "$tmp/hw.osm.pbf" w/name -o "$tmp/st.osm.pbf"
+    osmium export "$tmp/st.osm.pbf" -f geojsonseq --geometry-types=linestring -o "$tmp/st.geojsonseq"
+    osmium tags-filter "$tmp/region.osm.pbf" n/place wr/natural=water wr/leisure=marina -o "$tmp/pl.osm.pbf"
+    osmium export "$tmp/pl.osm.pbf" -f geojsonseq --geometry-types=point,polygon -o "$tmp/pl.geojsonseq"
+    names="$root/release/map/$REGION-names-$build.json.gz"
+    python3 -I "$root/tools/make_names.py" "$tmp/st.geojsonseq" "$tmp/pl.geojsonseq" "$tmp/adm.geojsonseq" "$names"
+    echo "$names" >> "$root/release/map/latest.txt"
     rm -r "$tmp"
 fi

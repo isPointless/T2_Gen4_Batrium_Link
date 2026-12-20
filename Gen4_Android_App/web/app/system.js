@@ -59,8 +59,8 @@ function closeModal() { if (modalDone) modalDone(null); else $('#modal').hidden 
 const verOf = (s) => { const m = /(\d+)\.(\d+)\.(\d+)/.exec(s || ''); return m ? [+m[1], +m[2], +m[3]] : null; };
 const verCmp = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
 const kind = (name) => (/\.apk$/i.test(name) ? 'app' : /\.bin$/i.test(name) ? 'fw' : /\.pmtiles$/i.test(name) ? 'map'
-    : /waterways.*\.json\.gz$/i.test(name) ? 'route' : null);
-const KIND_LABEL = { app: 'App', fw: 'T2 link firmware', map: 'Map (offline)', route: 'Waterways (routing)' };
+    : /waterways.*\.json\.gz$/i.test(name) ? 'route' : /-names-.*\.json\.gz$/i.test(name) ? 'names' : null);
+const KIND_LABEL = { app: 'App', fw: 'T2 link firmware', map: 'Map (offline)', route: 'Waterways (routing)', names: 'Names (search)' };
 /* Only the newest two releases (vX.Y.Z) are listed, plus those without a version (the map).
  * Nothing older than the older of the two is installed or flashed: one step back is
  * possible, further not (the T2 link refuses that itself too, see ota.c). */
@@ -113,7 +113,7 @@ function renderUpdates() {
                           `<button class="btn small" data-do="rm" data-n="${esc(name)}">Delete</button>`;
         else if (changed) act = '<small>changed on GitHub</small>' +
                           `<button class="btn small primary" data-do="dl" data-n="${esc(name)}" data-u="${esc(url)}">Update</button>`;
-        else if (f && (k === 'map' || k === 'route')) act = `<small>${mapInUse() === name || (k === 'route' && window.BoatMap && BoatMap.waterways && BoatMap.waterways() === name) ? 'in use' : 'on the tablet'}</small>` +
+        else if (f && (k === 'map' || k === 'route' || k === 'names')) act = `<small>${mapInUse() === name || (k === 'route' && window.BoatMap && BoatMap.waterways && BoatMap.waterways() === name) ? 'in use' : 'on the tablet'}</small>` +
                           `<button class="btn small" data-do="rm" data-n="${esc(name)}">Delete</button>`;
         else if (f) act = `<button class="btn small primary" data-do="${k}" data-n="${esc(name)}">${k === 'app' ? 'Install' : 'Flash'}</button>` +
                           `<button class="btn small" data-do="rm" data-n="${esc(name)}">Delete</button>`;
@@ -152,7 +152,8 @@ window.UPD = {
     onProgress(name, done, total) { dl.set(name, { done, total }); renderUpdates(); },
     onDownloaded(name, ok, err) {
         dl.delete(name);
-        if (ok && kind(name) === 'route') { waterNet = null; waterNetKey = ''; }   /* a new network (maybe the same name): load it again */
+        if (ok && kind(name) === 'route') { waterNet = null; waterNetKey = ''; names = null; }   /* a new network (maybe the same name): load it again */
+        if (ok && kind(name) === 'names') names = null;
         if (ok && window.Updater) Updater.releases();          /* and the list afresh, so sizes compare with what is there now */
         toast(ok ? `Downloaded ${name}` : `Download failed: ${err}`);
         renderUpdates();

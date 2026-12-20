@@ -272,7 +272,7 @@ const CHIP = { nolink: 'NO LINK', starting: 'STARTING UP\u2026', off: 'OFF', oth
 
 const gps = { fix: null, t: 0, enabled: null, watch: null, error: '', used: null, visible: null };
 window.GPS = {
-    onFix(json) { try { gps.fix = JSON.parse(json); gps.t = Date.now(); gps.error = ''; } catch (e) { /* bad fix */ } },
+    onFix(json) { try { gps.fix = JSON.parse(json); gps.t = Date.now(); gps.error = ''; } catch (e) { return; /* bad fix */ } speedTick(); },
     onState(on) { gps.enabled = on; },
     onSats(used, visible) { gps.used = used; gps.visible = visible; },
 };
@@ -297,8 +297,18 @@ function gpsStop() {
     if (window.Gps) Gps.stop();
     else if (gps.watch !== null) { navigator.geolocation.clearWatch(gps.watch); gps.watch = null; }
     gps.fix = null;
+    speedHold.reset();
 }
+/* the speed over ground, held while the GPS loses it under a bridge (speedhold.js) */
+const speedHold = new SpeedHold();
+function speedTick() {
+    const ok = gps.fix && Number.isFinite(gps.fix.speed) && Date.now() - gps.t < 5000, p = usedPower();
+    speedHold.update(Date.now(), ok ? gps.fix.speed : null, gps.t, p ? p.w : null);
+}
+/** { v (in the speed unit), mps, fresh } or null; not fresh: the last speed, held: shown grey, not
+ *  for logging or calculating */
 function gpsSpeed() {
-    if (!cfg.gps || !gps.fix || gps.fix.speed === null || gps.fix.speed === undefined) return null;
-    return { v: gps.fix.speed * (cfg.spd === 'kn' ? 1.943844 : 3.6), fresh: Date.now() - gps.t < 5000 };
+    const s = speedHold.cur;
+    if (!cfg.gps || !s) return null;
+    return { v: s.v * (cfg.spd === 'kn' ? 1.943844 : 3.6), mps: s.v, fresh: s.live };
 }

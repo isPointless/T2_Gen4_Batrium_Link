@@ -3,7 +3,7 @@
  * its APP_PARTS into one script (one scope).
  *
  * The list on the right chooses what the two graphs show:
- *  - "Recent" (the last EFF_RECENT trips; usual() in values.js): energy by speed as the boat
+ *  - "Recent" (the last EFF_RECENT_H hours under way; usual() in values.js): energy by speed as the boat
  *    does lately, and below it every trip over time as its energy against recent (100 %: the
  *    same; higher: more energy for its speeds; growth on the hull, ...);
  *  - a trip: energy by speed on that trip (bars; a grey bar where it has none: recent; a
@@ -14,7 +14,7 @@
 let effTiles = null, effMode = 'whkm', effMetric = 'spd', effSel = null, effKey = '', effKeys = {};
 let effTap = { spd: null, time: null }, effZoom = null, effGeom = null, effCur = null;
 
-const EFF_TILES = [['now', 'Now', 'E'], ['avg', 'Recent (last 10 trips)', 'E'], ['ratio', 'Energy vs recent (10 min)', '%'], ['km', 'Logged', 'D']];
+const EFF_TILES = [['now', 'Now', 'E'], ['avg', 'Recent (last 10 h)', 'E'], ['ratio', 'Energy vs recent (10 min)', '%'], ['km', 'Logged', 'D']];
 const KMH = () => (cfg.spd === 'kn' ? 1 / 1.852 : 1);             /* km/h -> the speed unit */
 const PER_D = () => (cfg.spd === 'kn' ? 1.852 : 1);               /* Wh/km -> Wh per distance unit */
 const pwrOut = (w) => (cfg.pwr === 'kW' ? w / 1000 : w);
@@ -107,7 +107,7 @@ function effChosen() {
 
 function renderEff() {
     if (!effTiles) buildEff();
-    const pd = PER_D(), u = usual();
+    const pd = PER_D(), u = usual(), g = gpsSpeed();
     setB(effTiles.now, effLive() ? (eff.whkm * pd).toFixed(0) : '--', effLive());
     setB(effTiles.avg, u.avg ? (u.avg * pd).toFixed(0) : '--', !!u.avg);
     const r = effRatioNow();
@@ -127,7 +127,7 @@ function renderEff() {
     const base = [sel, trips.length, u.key, cfg.spd, cfg.pwr, live ? tripsRev : 0].join();
     const keys = {
         list: [base, tripsRev].join(),
-        spd: [base, sv.clientWidth, sv.clientHeight, effMode, live && eff.moving && gps.fix ? Math.round(gps.fix.speed * 10) : -1].join(),
+        spd: [base, sv.clientWidth, sv.clientHeight, effMode, live && eff.moving && g && g.fresh ? Math.round(g.mps * 10) : -1].join(),
         time: [base, tv.clientWidth, tv.clientHeight, effMetric].join(),
     };
     if (!effKey) effKeys = {};
@@ -191,8 +191,9 @@ function drawSpeedChart(svg, t, sel) {
         }
     }
     s += `<line class="base" x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}"/>`;
-    if ((sel === -1 || sel === 'u') && eff.moving && gps.fix && Number.isFinite(gps.fix.speed)) {   /* now: the boat's speed */
-        const xx = L + (gps.fix.speed * 3.6 / EFF_BAND_KMH - b0) * slot;
+    const g = gpsSpeed();
+    if ((sel === -1 || sel === 'u') && eff.moving && g && g.fresh) {   /* now: the boat's speed */
+        const xx = L + (g.mps * 3.6 / EFF_BAND_KMH - b0) * slot;
         if (xx >= L && xx <= W - R) s += `<line class="cur" x1="${xx}" x2="${xx}" y1="${T}" y2="${T + ph}"/><text class="ax now" x="${xx + 4}" y="${T + 10}">now</text>`;
     }
     svg.innerHTML = s;
@@ -200,11 +201,11 @@ function drawSpeedChart(svg, t, sel) {
         const span = `${fix(tapped.b * EFF_BAND_KMH * kmh)}–${fix((tapped.b + 1) * EFF_BAND_KMH * kmh)} ${unitText('S')}`;
         const what = tapped.kind === 'trip' ? 'this trip' : 'recent';
         let txt = `${span}, ${what}: ${(tapped.whkm * pd).toFixed(0)} ${unitText('E')}, ${fmtP(tapped.w)} ${unitText('P')} on average` +
-            (tapped.est ? ' (estimated)' : '') + `, ${(tapped.km / pd).toFixed(1)} ${unitText('D')}`;
+            (tapped.est ? ' (estimated)' : '') + (tapped.src === 'older' ? ` (last ${EFF_OLDER_H} h)` : tapped.src === 'all' ? ' (all logged)' : '') + `, ${(tapped.km / pd).toFixed(1)} ${unitText('D')}`;
         if (tapped.kind === 'trip' && u[tapped.b]) txt += ` · recent now ${(u[tapped.b].whkm * pd).toFixed(0)} ${unitText('E')} (${Math.round(tapped.whkm / u[tapped.b].whkm * 100)} %)`;
         note.textContent = txt;
     } else note.textContent = t ? 'Tap a bar for its figures. Grey bars: recent, at speeds this trip didn\u2019t do.'
-        : `The last ${EFF_RECENT} trips; faint: less than ${(1 / pd).toFixed(1)} ${unitText('D')} at that speed. Tap a bar for its figures.`;
+        : `The last ${EFF_RECENT_H} hours under way (a speed with too little: ${EFF_OLDER_H} hours); faint: less than ${(1 / pd).toFixed(1)} ${unitText('D')} at that speed. Tap a bar for its figures.`;
 }
 
 /* ---------------------------------------------------------------- the list */
@@ -228,7 +229,7 @@ function drawTrips(sel) {
             (i === sel && t.pts ? `<small>steady: ${steadyShare(t)} % of the way</small>` : '') + '</button>';
     };
     let html = `<button data-i="u" class="${sel === 'u' ? 'on' : ''}"><span>Recent</span>` +
-        `<small>${u.fromTrips ? `the last ${u.n} trip${u.n === 1 ? '' : 's'}` : 'all logged (no trips yet)'} · ${u.avg ? (u.avg * pd).toFixed(0) + ' ' + unitText('E') : '--'}</small></button>`;
+        `<small>${u.fromTrips ? `the last ${fmtDurS(u.s)} under way` : 'all logged (no trips yet)'} · ${u.avg ? (u.avg * pd).toFixed(0) + ' ' + unitText('E') : '--'}</small></button>`;
     if (trip) html += row(trip, -1, true);
     trips.forEach((t, i) => { html += row(t, i, false); });
     if (!trip && !trips.length) html += `<div class="none">No trips yet. A trip is kept from ${(TRIP_MIN_M / 1000 / pd).toFixed(1)} ${unitText('D')} and ` +
@@ -320,7 +321,7 @@ function redrawTime() {
         s += `<path class="ln grey" clip-path="url(#eff-clip)" d="${dg}"/><path class="ln" clip-path="url(#eff-clip)" d="${d}"/>`;
     }
     /* tapped: the nearest point and its values */
-    let txt = S.trend ? 'Each trip against recent now (100 %): higher, it used more energy for its speeds. Tap a dot.'
+    let txt = S.trend ? 'Each trip against the other recent hours (100 %): higher, it used more energy for its speeds. Tap a dot.'
         : 'Grey: speeding up / slowing down (not counted per speed). Tap for values; zoom: + / \u2212 or two fingers.';
     if (effTap.time !== null && vis.length) {
         const xv = a + (effTap.time - L) / pw * (b - a);

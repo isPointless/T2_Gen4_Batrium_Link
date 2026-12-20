@@ -12,7 +12,8 @@
  *   net.alternatives(points, boat)    -> the shortest route and, when the boat doesn't fit
  *                                        it, the shortest one that avoids those places
  *   net.stats(route)                  -> bridges passed, lowest known clearance, unknown ones,
- *                                        narrowest and shallowest known stretch
+ *                                        narrowest and shallowest known stretch, and how much
+ *                                        of the way has a known depth
  *   net.overrides                     -> Map "lonE6,latE6" -> clearance (m) the user entered
  * Bridges: OSM bridges over the water, with Rijkswaterstaat FIS openings (clearance above
  * the reference level, width, movable; tools/make_waterways.py). A bridge lets the boat
@@ -201,6 +202,17 @@ class WaterNet {
         return best;
     }
 
+    /** the depth of a waterway entry as the user sees it, one figure from what the data has: the
+     *  water depth, or the deepest boat an authority allows there (or the smaller when both are
+     *  known): { m, rule } (rule: it is the allowed one, the room under the keel already in it),
+     *  or null when neither is known */
+    depthOf(way) {
+        const depth = this.limits[way][1], maxdraft = this.limits[way][3];
+        if (!(depth > 0) && !(maxdraft > 0)) return null;
+        const rule = !(depth > 0) || (maxdraft > 0 && maxdraft < depth);
+        return { m: rule ? maxdraft : depth, rule };
+    }
+
     /** reasons the boat may not fit through edge k ([] = fine or unknown) */
     edgeIssues(k, boat) {
         const [width, depth, height, maxdraft] = this.limits[this.edges[k][3]], out = [];
@@ -242,8 +254,9 @@ class WaterNet {
                     if (seenB.some((y) => WaterNet.sameBridge(y, b))) continue;
                     seenB.push(b);
                 } else {
-                    if (seen.has(name + x.kind)) continue;
-                    seen.add(name + x.kind);
+                    const what = name + (x.kind === 'draft' ? 'depth' : x.kind);     /* one depth to the user */
+                    if (seen.has(what)) continue;
+                    seen.add(what);
                 }
                 const sh = this.shapes[k];
                 out.push({ name, kind: x.kind, limit: x.limit, point: b ? [b.lon, b.lat] : sh[Math.floor(sh.length / 2)], bridge: x.bridge, lock: x.lock });
@@ -253,9 +266,11 @@ class WaterNet {
     }
 
     /** what a route passes: bridges (fixed/movable, lowest known clearance, unknown), the
-     *  narrowest and shallowest known stretch (water depth) and the lowest draft limit */
+     *  narrowest and shallowest known stretch (depthOf), and the part of the way (0..1) whose
+     *  depth is known */
     stats(route) {
-        const seen = [], st = { bridges: 0, movable: 0, unknown: 0, low: null, narrow: null, shallow: null, draftLim: null, locks: [] };
+        const seen = [], st = { bridges: 0, movable: 0, unknown: 0, low: null, narrow: null, shallow: null, depthKnown: 0, locks: [] };
+        let all = 0, known = 0;
         for (const k of route.edges || []) {
             for (const i of this.edgeLocks.get(k) || []) if (!st.locks.includes(i)) st.locks.push(i);   /* in route order */
             for (const i of this.edgeBridges.get(k) || []) {
@@ -270,15 +285,14 @@ class WaterNet {
                 const w = Math.max(...this.openingsOf(b).map((o) => (o.width === null ? -1 : o.width)));
                 if (w >= 0 && (!st.narrow || w < st.narrow.m)) st.narrow = { m: w, name: b.name || 'bridge', lon: b.lon, lat: b.lat };
             }
-            const [width, depth] = this.limits[this.edges[k][3]], wname = this.ways[this.edges[k][3]][0] || 'unnamed waterway';
+            const way = this.edges[k][3], width = this.limits[way][0], d = this.depthOf(way), wname = this.ways[this.edges[k][3]][0] || 'unnamed waterway';
             if (width > 0 && (!st.narrow || width < st.narrow.m)) { const sh = this.shapes[k]; st.narrow = { m: width, name: wname, lon: sh[0][0], lat: sh[0][1] }; }
-            if (depth > 0 && (!st.shallow || depth < st.shallow.m)) {
-                const sh = this.shapes[k];
-                st.shallow = { m: depth, name: wname, lon: sh[0][0], lat: sh[0][1], level: this.ways[this.edges[k][3]][12] || '' };
-            }
-            const maxdraft = this.limits[this.edges[k][3]][3];
-            if (maxdraft > 0 && (!st.draftLim || maxdraft < st.draftLim.m)) { const sh = this.shapes[k]; st.draftLim = { m: maxdraft, name: wname, lon: sh[0][0], lat: sh[0][1] }; }
+            all += this.edges[k][2];
+            if (!d) continue;
+            known += this.edges[k][2];
+            if (!st.shallow || d.m < st.shallow.m) { const sh = this.shapes[k]; st.shallow = { m: d.m, name: wname, lon: sh[0][0], lat: sh[0][1] }; }
         }
+        st.depthKnown = all > 0 ? known / all : 0;
         return st;
     }
 
@@ -292,9 +306,13 @@ class WaterNet {
     /** what is known of a waterway (by the stretch nearest p within max metres) */
     waterwayAt(p, max) {
         const s = this.snap(p);
-        if (!s || s.meters > max) return null;
-        const w = this.edges[s.edge][3], name = this.ways[w][0];
-        const ks = name ? this.sameNameRun(s.edge) : [s.edge];
+        return !s || s.meters > max ? null : this.waterwayOf(s.edge);
+    }
+
+    /** what is known of the waterway that stretch edge is on */
+    waterwayOf(edge) {
+        const w = this.edges[edge][3], name = this.ways[w][0];
+        const ks = name ? this.sameNameRun(edge) : [edge];
         let minLon = 180, minLat = 90, maxLon = -180, maxLat = -90, length = 0, oneway = false;
         const seen = [];                                     /* bridges, each once (not its points) */
         for (const k of ks) {
@@ -308,7 +326,7 @@ class WaterNet {
         }
         const [, cemt, maxspeed, width, depth, height, maxdraft, speedRule, maxbeam, maxlength, note, alt, level] = this.ways[w];
         return { name: name || '', cemt, maxspeed, speedRule: speedRule || '', width, depth, height, maxdraft, length, oneway, bridges: seen.length,
-                 maxbeam: maxbeam || '', maxlength: maxlength || '', note: note || '', alt: Array.isArray(alt) ? alt : null, level: level || '',
+                 deep: this.depthOf(w), maxbeam: maxbeam || '', maxlength: maxlength || '', note: note || '', alt: Array.isArray(alt) ? alt : null, level: level || '',
                  bounds: [minLon, minLat, maxLon, maxLat], edges: ks };
     }
 

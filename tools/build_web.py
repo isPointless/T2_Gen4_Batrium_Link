@@ -11,7 +11,8 @@ script, which holds in one function scope, in this order:
     faults       the fault texts, from shared/components/gen4core/gen4_faults_table.c
     boat         the default boat drawing, web/boats/panta-rhei.svg, as a string (a page
                  from file:// can't fetch() it)
-    ble, fwimage, router    web/*.js
+    licenses     the licence texts for the About page (app only): web/licenses, the map fonts'
+    ble, fwimage, router, search, speedhold    web/*.js
     app          web/app/*.js in the order of APP_PARTS, in strict mode (the display's
                  code, one file per area)
 One scope and no globals of its own (only what it sets on window: App, BLE, GPS, MAP, UPD):
@@ -31,8 +32,8 @@ WEB = ROOT / "Gen4_Android_App" / "web"
 CLIENT = ROOT / "shared" / "clients" / "js" / "gen4link.js"
 TABLE = ROOT / "shared" / "components" / "gen4core" / "gen4_faults_table.c"
 
-LIBS = ["ble", "fwimage", "router"]          # web/<name>.js, before the app parts
-APP_PARTS = ["base", "values", "home", "details", "effview", "settings", "system", "map", "route", "mapinfo", "link", "main"]
+LIBS = ["ble", "fwimage", "router", "search", "speedhold"]          # web/<name>.js, before the app parts
+APP_PARTS = ["base", "values", "home", "details", "effview", "settings", "system", "map", "route", "mapinfo", "search", "link", "main"]
 
 STR = r'"((?:[^"\\]|\\.)*)"'
 ENTRY = re.compile(r"\{\s*0x([0-9A-Fa-f]{4}),\s*(\d+),\s*(\d+),\s*" + r",\s*".join([STR] * 4) + r"\s*\}")
@@ -90,7 +91,7 @@ def build(out, site):
     out = Path(out)
     if out.exists():
         shutil.rmtree(out)
-    shutil.copytree(WEB, out, ignore=shutil.ignore_patterns("app", "*.js"))
+    shutil.copytree(WEB, out, ignore=shutil.ignore_patterns("app", "licenses", "*.js"))
     version = (ROOT / "VERSION").read_text().strip()
     key_digest = (ROOT / "Gen4_Batrium_T2LINK" / "signing" / "key_digest.txt").read_text().strip()
     site_js = (f"const SITE = {json.dumps(site)};\nconst WEB_VERSION = {json.dumps(version)};\n"
@@ -99,9 +100,14 @@ def build(out, site):
     client = re.sub(r"^export ", "", CLIENT.read_text(encoding="utf-8"), flags=re.M)
     faults, n = faults_js()
     svg = (WEB / "boats" / "panta-rhei.svg").read_text(encoding="utf-8")
+    # the licence texts the About page shows (the website has none of these parts)
+    texts = {} if site else {"maplibre": WEB / "licenses" / "maplibre.txt", "apache": WEB / "licenses" / "apache-2.0.txt",
+                             "noto": ROOT / "Gen4_Android_App/app/src/main/assets/map/fonts/LICENSE.txt"}
+    licenses = "const LICENSES = " + json.dumps({k: p.read_text(encoding="utf-8") for k, p in texts.items()}) + ";\n"
     boat = "const DEFAULT_BOAT_SVG = " + json.dumps(svg) + ";\n"
     (out / "app.js").write_text(app_js([("site", site_js), ("gen4link: shared/clients/js/gen4link.js", client),
-                                        ("faults", faults), ("boat: web/boats/panta-rhei.svg", boat)]),
+                                        ("faults", faults), ("boat: web/boats/panta-rhei.svg", boat),
+                                        ("licenses", licenses)]),
                                 encoding="utf-8")
     check_syntax(out)
     if site:

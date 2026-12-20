@@ -4,7 +4,7 @@
 
 /* ---- route planner and navigator
  * Planner (map > Route): every tap on the map adds a pin; the right column shows the pins
- * (coordinates, leg distance, move up/down, remove). The route runs from the boat's GPS
+ * (coordinates, or the name of one found by searching, leg distance, move up/down, remove). The route runs from the boat's GPS
  * position (without a fix: from pin 1) through all pins in order, over the waterways
  * (one-way stretches only in their direction). With the boat's dimensions set (settings
  * > Maps & navigation) it checks depth, width and height where the data has them, and
@@ -34,6 +34,12 @@ function loadWaterNet() {
     if (!waterNetLoading) waterNetLoading = loadWaterNetNow().finally(() => { waterNetLoading = null; });
     return waterNetLoading;
 }
+/* a .json.gz of the updates folder, read */
+async function fetchGz(name) {
+    const res = await fetch('https://gen4.files/' + encodeURIComponent(name));
+    if (!res.ok) throw new Error(`file ${name}: ${res.status}`);
+    return JSON.parse(await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).text());
+}
 async function loadWaterNetNow() {
     let names = [];
     try { names = JSON.parse(window.BoatMap && BoatMap.waterways ? BoatMap.waterways() : '[]'); } catch (e) { names = []; }
@@ -42,9 +48,7 @@ async function loadWaterNetNow() {
     if (waterNet && waterNetKey === key) return waterNet;
     const jsons = [];
     for (const name of names) {
-        const res = await fetch('https://gen4.files/' + encodeURIComponent(name));
-        if (!res.ok) throw new Error(`waterways file ${name}: ${res.status}`);
-        jsons.push(JSON.parse(await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).text()));
+        jsons.push(await fetchGz(name));
     }
     waterNet = new WaterNet(jsons);
     waterNetKey = key;
@@ -98,10 +102,10 @@ function setOverride(bi, m) {                /* bridge index; m in metres or nul
  * last 5 minutes while moving */
 const sogSamples = [];
 function noteSpeed() {
-    if (!gps.fix || gps.fix.speed === null || gps.fix.speed === undefined) return;
-    const t = gps.t;
+    const g = gpsSpeed(), t = gps.t;
+    if (!g || !g.fresh) return;
     if (sogSamples.length && sogSamples[sogSamples.length - 1][0] === t) return;
-    sogSamples.push([t, gps.fix.speed]);
+    sogSamples.push([t, g.mps]);
     while (sogSamples.length && t - sogSamples[0][0] > 300000) sogSamples.shift();
 }
 function routeMps() {
@@ -118,7 +122,7 @@ function routeTime(m) {
 const clock = (ms) => { const d = new Date(Date.now() + ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const speedText = () => `${(routeMps() * (cfg.spd === 'kn' ? 1.943844 : 3.6)).toFixed(1)} ${unitText('S')}${navCfg().eta === 'dynamic' ? ' (your speed)' : ''}`;
 const fmtKm = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
-const ISSUE_TEXT = { depth: 'water depth', draft: 'draft allowed', width: 'width', height: 'clearance', bridge: 'bridge clearance', bridgewidth: 'bridge width',
+const ISSUE_TEXT = { depth: 'depth', draft: 'depth', width: 'width', height: 'clearance', bridge: 'bridge clearance', bridgewidth: 'bridge width',
     lockwidth: 'lock width', lockdepth: 'depth over the lock sill', locklength: 'lock length', beam: 'beam limit', length: 'length limit' };
 const issueText = (x) => `${x.name}: ${ISSUE_TEXT[x.kind]} ${x.limit} m (your boat: ${['width', 'bridgewidth', 'lockwidth', 'beam'].includes(x.kind) ? boatDims().beam
     : ['length', 'locklength'].includes(x.kind) ? boatDims().length
@@ -188,7 +192,7 @@ function renderPlanner() {
         `${here ? ' Starts at the boat.' : ' No GPS position: starts at pin 1.'}</p><div class="pscroll"><div class="pins">`;
     pins.forEach((p, i) => {
         const leg = plan && plan.legs ? plan.legs[here ? i : i - 1] : undefined;
-        html += `<div class="pin" data-id="${idOf(p)}"><b title="drag to move">${i + 1}</b><span>${p[1].toFixed(4)}, ${p[0].toFixed(4)}<small>${leg !== undefined ? fmtKm(leg) : here || i ? '' : 'start'}</small></span>` +
+        html += `<div class="pin" data-id="${idOf(p)}"><b title="drag to move">${i + 1}</b><span>${p.label ? esc(p.label) : `${p[1].toFixed(4)}, ${p[0].toFixed(4)}`}<small>${leg !== undefined ? fmtKm(leg) : here || i ? '' : 'start'}</small></span>` +
             `<button data-pin="up" data-i="${i}"${i ? '' : ' disabled'}>↑</button><button data-pin="down" data-i="${i}"${i < pins.length - 1 ? '' : ' disabled'}>↓</button>` +
             `<button data-pin="rm" data-i="${i}">×</button></div>`;
     });
@@ -251,8 +255,8 @@ function routeStats(plan) {
         `${st.unknown ? `, <span class="warn">${st.unknown} without a known clearance</span>` : ''}</p>` +
         `<p>Lowest fixed bridge: ${st.low ? `<b>${st.low.m} m</b> ${esc(st.low.name)}${show(st.low)}` : 'none known'}</p>` +
         `<p>Narrowest: ${st.narrow ? `<b>${st.narrow.m} m</b> ${esc(st.narrow.name)}${show(st.narrow)}` : 'unknown'}` +
-        `</p><p>Shallowest: ${st.shallow ? `<b>${st.shallow.m} m</b> of water${st.shallow.level ? ` at ${esc(st.shallow.level)}` : ''} ${esc(st.shallow.name)}${show(st.shallow)}` : 'unknown'}` +
-        (st.draftLim ? ` · draft allowed: <b>${st.draftLim.m} m</b> ${esc(st.draftLim.name)}${show(st.draftLim)}` : '') + '</p>' +
+        `</p><p>Shallowest: ${st.shallow ? `<b>${st.shallow.m} m</b> ${esc(st.shallow.name)}${show(st.shallow)}` : 'unknown'}` +
+        `${st.shallow && st.depthKnown < 0.995 ? ` (depth known for ${Math.max(1, Math.floor(st.depthKnown * 100))} % of the way)` : ''}</p>` +
         (st.locks && st.locks.length ? `<p>${st.locks.length} lock${st.locks.length === 1 ? '' : 's'}: ` + st.locks.map((i) => {
             const l = waterNet.locks[i], vhf = l.info && l.info.vhf.length ? ` (VHF ${l.info.vhf.join(', ')})` : '';
             return `${esc(l.name || 'lock')}${esc(vhf)}${show(l)}`;

@@ -2,6 +2,7 @@
 # One line per region: name  bbox (min lon,min lat,max lon,max lat)  Geofabrik extract path
 # The name is the files' prefix: <name>-<date>.pmtiles, <name>-waterways-<date>.json.gz.
 # The app shows every map on the tablet and joins the networks where they meet.
+# Other countries: which data there is besides OpenStreetMap, docs/MAP_COUNTRIES.md.
 # Lines starting with # are off. Turn a region on when its maps are wanted.
 nl      3.2,50.7,7.3,53.6       europe/netherlands
 # be    2.5,49.5,6.4,51.5       europe/belgium
